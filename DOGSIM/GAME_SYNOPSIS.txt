@@ -1,0 +1,121 @@
+PAWSOME DAY CENTRE - GAME SYNOPSIS & HANDOVER
+=============================================
+
+Genre:  Cosy pet-care / adoption sim on a little isometric diorama
+Engine: Decentraland SDK7 (TypeScript), built in Decentraland Creator Hub
+Tone:   Overly cosy, pastel and cute. No fail states - every pup gets a
+        happy ending.
+
+
+THE PITCH
+---------
+You run a snug little day centre for dogs waiting for a forever home.
+Pups arrive through the welcome kennel. You look after them - pets, food,
+baths, play - until they're happy and ready, then wave them off through
+the graduation-themed adoption kennel to their new family.
+
+The player character is a day-centre carer (NOT a vet): chibi style,
+hair in buns with pink bows, a butter-yellow jumper and a mint apron
+with a pink heart.
+
+
+THE PLACE
+---------
+Four isometric rooms arranged in a ring around the building's centre.
+Only one is visible at a time.
+
+* Main Room - the heart of the centre
+  - Arrivals kennel on the left wall: mint with a coral roof, a sliding
+    door, a bone sign, lanterns, flowers and a "Welcome" mat that reads
+    towards the door.
+  - Adoptions kennel on the right wall: lavender with a mint roof,
+    pennant bunting, a mortarboard, balloons, diplomas and a "Goodbye"
+    mat.
+  - A raised nap platform at the back: a box with two steps wrapping
+    round its front corner, a railing, and dog beds. Pups and the carer
+    can both walk up.
+  - Clear windows with pink curtains, plus fairy lights.
+* Bathroom - a raised splash pool with a rubber duck, bubbles, shower
+  drips, towels and shampoo.
+* Room 3 and Room 4 - empty, still to be designed.
+* The Park - a 2x2 lawn above the building, in one flat green: trees
+  (one cherry blossom), a pond, benches, flower beds, a picket fence and
+  butterflies.
+
+
+HOW YOU PLAY
+------------
+* Click to walk.
+* Change rooms: click the middle of the open front-left or front-right
+  edge, and the camera swings round the building to the next room.
+* Go to the park: step on the arrow tile in the corner nearest the
+  centre, and the camera glides up to the park. Walk to the little house
+  marker to come back down.
+* Camera: drag sideways to orbit, and drag up/down or press W/S to zoom.
+  (Scroll wheel and pinch aren't available in Decentraland.)
+* Click a pup to open an action menu above its head:
+    Pet, Sit, Follow/Unfollow, Wash, Eat, Drink, Play, Sleep
+  Follow makes the pup trot after you through every room and up to the
+  park. Press it again (Unfollow) to stop.
+* HUD:
+  - Arrived and Adopted counters on the left.
+  - A happiness bar that only shows while a pup is selected.
+  - A dev menu on the right (spawn / despawn / adopt a pup) for testing.
+
+
+THE CORE LOOP
+-------------
+1. A pup arrives - the kennel door slides open and it runs in.
+2. Care for it: clean it up, feed it, play with it, give cuddles.
+3. Happiness fills up (max 5 hearts).
+4. When it's ready, the pup leaves through the adoption kennel.
+5. Repeat.
+
+
+STILL TO DESIGN (open questions)
+--------------------------------
+* Adoption rules - right now a pup leaves as soon as happiness is full.
+  This is a placeholder.
+* Real cleaning steps - "clean up" is meant to be a core job, but Wash is
+  currently a single action.
+* Adopters - should they appear in person? Should they have preferences?
+* Breeds and personalities - currently there's one corgi.
+* What goes in Room 3 and Room 4.
+* Progression - upgrades, a centre rating, unlockable decor, etc.
+
+
+ART STYLE NOTES (from the creator's feedback)
+---------------------------------------------
+* Keep it simple and clean - "too fancy" got pushed back on.
+* Flat single colours over busy textures (the grass is one green).
+* Pastel palette: mint, coral, lavender, pink, butter yellow.
+* Kennels sit flat against the walls, only extruding a little.
+* Text on mats is baked into textures (floor TextShape looked bad).
+* Anything raised must actually be walkable by both pups and the carer.
+
+
+CODE MAP (src/)
+---------------
+index.ts       entry point, calls each setup function
+config.ts      tuning numbers (room size, camera, speeds, zoom levels)
+parts.ts       helpers for building out of primitive shapes and colours
+room.ts        the four rooms, walls, exits, arrow tile, obstacles
+mainroom.ts    windows, curtains, raised nap platform, stairs, routing
+kennels.ts     arrivals and adoptions kennels, sliding doors, mats
+bath.ts        Bathroom splash pool and props
+park.ts        the rooftop park
+characters.ts  the carer and the corgi models (the code still calls the
+               carer "vet" internally)
+effects.ts     hearts, speech bubbles, click marker
+game.ts        movement, the pup's AI and actions, room/park travel,
+               the HUD state
+ui.tsx         counters, happiness bar, pup action menu, dev menu
+assets/textures/  floor, wall, tiles, window, mat_welcome, mat_goodbye
+
+Technical gotchas:
+* Camera FOV only applies when a camera becomes active, so each zoom
+  level has its own camera.
+* The camera must stay inside the 16m parcel.
+* Clicks use ray picking against the floor, the pup and the exits
+  (worked out in maths, not engine colliders).
+* The platform stairs use corridor routing so walkers don't dither.
