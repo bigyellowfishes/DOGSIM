@@ -1,3 +1,5 @@
+import { furnitureShadows } from './shadows'
+import { t } from './lang'
 import {
   AvatarModifierArea,
   AvatarModifierType,
@@ -10,12 +12,15 @@ import {
 } from '@dcl/sdk/ecs'
 import { Color4, Vector3 } from '@dcl/sdk/math'
 import { getCameraYawDeg, roomFrameToWorld } from './camera'
-import { BACKDROP_COLOR, BACKDROP_Y, FLOOR_Y, ROOM_MAX, ROOM_MIN, ROOM_SIZE, WALL_HEIGHT } from './config'
-import { BATH_AREA, buildBath } from './bath'
+import { BACKDROP_COLOR, BACKDROP_Y, FLOOR_Y, ROOM_MIN, ROOM_SIZES, roomMax, WALL_HEIGHT } from './config'
+import { BATH_OBSTACLES, buildBath } from './bath'
 import { buildKennels } from './kennels'
+import { buildSchool, SCHOOL_OBSTACLES } from './school'
+import { AGILITY_OBSTACLES, buildAgility } from './agility'
 import { buildNapArea, buildWindowWalls, NAP_OBSTACLES } from './mainroom'
+import { buildKitchen, KITCHEN_OBSTACLES, kitchenSystem } from './kitchen'
 import { PARK_MAX, PARK_MIN, PARK_OBSTACLES } from './park'
-import { group, paintTexture, part, setBuildRoot, setScale } from './parts'
+import { group, model, part, setBuildRoot, setScale, texturedFace, TEXTURE_METRES } from './parts'
 
 // The clinic is four little isometric rooms arranged round the middle of the building, each turned
 // a quarter turn from the last (see camera.ts). Only the room the vet is in is shown (plus its
@@ -42,6 +47,8 @@ export type Room = {
 
 export const ROOM_MAIN = 0
 export const ROOM_BATH = 1
+export const ROOM_SCHOOL = 2
+export const ROOM_AGILITY = 3
 export const ROOMS: Room[] = []
 let current = ROOM_MAIN
 
@@ -59,8 +66,6 @@ export const BED: { x: number; z: number } | null = null
 
 const F = FLOOR_Y
 const A = ROOM_MIN
-const B = ROOM_MAX
-const S = ROOM_SIZE
 const T = 0.08 // wall thickness
 
 /**
@@ -101,7 +106,7 @@ export function hideRooms() {
 /** True if a character of radius r can stand at (x, z) in a room (the current one by default). */
 export function isFree(x: number, z: number, r: number, isDog = false, room = current): boolean {
   const lo = (room === PARK_SPACE ? PARK_MIN + 0.12 : ROOM_MIN) + r
-  const hi = (room === PARK_SPACE ? PARK_MAX - 0.12 : ROOM_MAX) - r
+  const hi = (room === PARK_SPACE ? PARK_MAX - 0.12 : roomMax(room)) - r
   if (x < lo || x > hi || z < lo || z > hi) return false
   const obstacles: Rect[] = room === PARK_SPACE ? PARK_OBSTACLES : ROOMS[room]?.obstacles ?? []
   for (const o of obstacles) {
@@ -114,7 +119,7 @@ export function isFree(x: number, z: number, r: number, isDog = false, room = cu
 /** Moves a clicked point to the nearest spot a character can stand on (current room by default). */
 export function nearestFree(x: number, z: number, r: number, room = current): { x: number; z: number } {
   const lo = (room === PARK_SPACE ? PARK_MIN + 0.12 : ROOM_MIN) + r
-  const hi = (room === PARK_SPACE ? PARK_MAX - 0.12 : ROOM_MAX) - r
+  const hi = (room === PARK_SPACE ? PARK_MAX - 0.12 : roomMax(room)) - r
   x = Math.min(hi, Math.max(lo, x))
   z = Math.min(hi, Math.max(lo, z))
   const obstacles: Rect[] = room === PARK_SPACE ? PARK_OBSTACLES : ROOMS[room].obstacles
@@ -132,13 +137,13 @@ export function nearestFree(x: number, z: number, r: number, room = current): { 
   return { x, z }
 }
 
-type RoomStyle = { name: string; wall: string; door: string; doorTrim: string; windows?: boolean }
+type RoomStyle = { name: string; wall: string; door: string; doorTrim: string; arrow: string; windows?: boolean }
 
 const STYLES: RoomStyle[] = [
-  { name: 'Main Room', wall: 'assets/textures/wall.png', door: '#A8E6CF', doorTrim: '#7CCFB3', windows: true },
-  { name: 'Bathroom', wall: 'assets/textures/tiles.png', door: '#9EDCF0', doorTrim: '#6EC4E0' },
-  { name: 'Room 3', wall: 'assets/textures/wall.png', door: '#FFD6A5', doorTrim: '#F7B98B' },
-  { name: 'Room 4', wall: 'assets/textures/wall.png', door: '#CDB8F2', doorTrim: '#B39DE6' }
+  { get name() { return t('Main Room', 'Sala Principal') }, wall: 'assets/textures/wall.png', door: '#A8E6CF', doorTrim: '#7CCFB3', arrow: 'main', windows: true },
+  { get name() { return t('Bathroom', 'Banheiro') }, wall: 'assets/textures/tiles.png', door: '#9EDCF0', doorTrim: '#6EC4E0', arrow: 'bath' },
+  { get name() { return t('Puppy School', 'Escolinha') }, wall: 'assets/textures/wall.png', door: '#FFD6A5', doorTrim: '#F7B98B', arrow: 'school' },
+  { get name() { return t('Agility Course', 'Pista de Agility') }, wall: 'assets/textures/wall.png', door: '#CDB8F2', doorTrim: '#B39DE6', arrow: 'agility' }
 ]
 
 /** Backdrop, hidden avatar, and the four rooms. Starts in the main room. */
@@ -149,24 +154,33 @@ export function setupRoom() {
     const p = roomFrameToWorld(90 * k, 0, 0, 0)
     const root = group(undefined, [p.x, 0, p.z], [0, 90 * k, 0])
     setBuildRoot(root)
-    const room = buildShell(style, root)
+    const size = ROOM_SIZES[k]
+    const room = buildShell(style, root, size)
     ROOMS.push(room)
     buildExitArrows(style)
     buildUpArrow()
-    buildFairyLights(room)
+    buildFairyLights(room, size)
     const index = ROOMS.length - 1
     if (index === ROOM_MAIN) {
       buildKennels()
       buildNapArea()
-      room.obstacles.push(...NAP_OBSTACLES)
+      buildKitchen()
+      room.obstacles.push(...NAP_OBSTACLES, ...KITCHEN_OBSTACLES)
     } else if (index === ROOM_BATH) {
       buildBath(room)
-      room.obstacles.push(BATH_AREA)
-      buildBathMat()
+      room.obstacles.push(...BATH_OBSTACLES)
+    } else if (index === ROOM_SCHOOL) {
+      buildSchool(room)
+      room.obstacles.push(...SCHOOL_OBSTACLES)
+    } else if (index === ROOM_AGILITY) {
+      buildAgility(room)
+      room.obstacles.push(...AGILITY_OBSTACLES)
     }
+    furnitureShadows(root, room.obstacles)
     setBuildRoot(undefined)
   })
   engine.addSystem(wallSystem)
+  engine.addSystem(kitchenSystem)
   showRoom(ROOM_MAIN)
 }
 
@@ -206,26 +220,18 @@ function setupStage() {
   })
 }
 
-function textured(
-  pos: [number, number, number],
-  scale: [number, number, number],
-  src: string,
-  glow = 0.35,
-  parent?: Entity,
-  rot: [number, number, number] = [0, 0, 0]
-): Entity {
-  const e = part(parent, 'box', pos, scale, undefined, rot)
-  paintTexture(e, src, glow)
-  return e
-}
-
 // The two back walls. With the camera at its starting corner, the +Z wall is on the left of the
 // screen and the +X wall is on the right. Each wall is a group that lowers to a short stub while the
 // camera is behind it, dollhouse style. Groups sit at the world origin, so their children keep using
 // world coordinates. Things hung on a wall go in its decor group, which hides while the wall is down.
-function buildShell(style: RoomStyle, root: Entity): Room {
+function buildShell(style: RoomStyle, root: Entity, S: number): Room {
+  const B = A + S
+  const c = A + S / 2 // the middle of the room
   const room: Room = {
-    name: style.name,
+    // follows the language setting
+    get name() {
+      return style.name
+    },
     root,
     obstacles: [],
     wallZ: group(undefined, [0, 0, 0]),
@@ -236,9 +242,12 @@ function buildShell(style: RoomStyle, root: Entity): Room {
   }
 
   // Wooden diorama base with a pink trim, and the checkered floor.
-  part(undefined, 'box', [8, F - 0.24, 8], [S + 0.22, 0.28, S + 0.22], '#F2CDA8')
-  part(undefined, 'box', [8, F - 0.105, 8], [S + 0.12, 0.03, S + 0.12], '#FFB3C6')
-  textured([8, F - 0.05, 8], [S, 0.1, S], 'assets/textures/floor.png', 0.4)
+  part(undefined, 'box', [c, F - 0.24, c], [S + 0.22, 0.28, S + 0.22], '#F2CDA8')
+  part(undefined, 'box', [c, F - 0.105, c], [S + 0.12, 0.03, S + 0.12], '#FFB3C6')
+  // The floor: a plain slab with the checks on a face over it, repeating at their drawn size.
+  const K = S / TEXTURE_METRES
+  part(undefined, 'box', [c, F - 0.053, c], [S, 0.1, S], '#FFF7EC', [0, 0, 0], 0.4)
+  texturedFace(undefined, [c, F, c], [S, S, 1], [90, 0, 0], 'assets/textures/floor.png', 0.4, 0, K, 0, K)
 
   // Papered (or tiled) walls with cream wainscoting, a pink rail and soft white caps. The +X wall is
   // built along X and turned a quarter turn so its pattern maps the same way as the other wall's.
@@ -246,15 +255,20 @@ function buildShell(style: RoomStyle, root: Entity): Room {
     // Walls with real window openings (and curtains), built in pieces round each window.
     buildWindowWalls(room.wallZ, room.wallX, room.decorZ, room.decorX, style.wall)
   } else {
-    textured([8, F + WALL_HEIGHT / 2, B + T / 2], [S + T, WALL_HEIGHT, T], style.wall, 0.35, room.wallZ)
-    textured([B + T / 2, F + WALL_HEIGHT / 2, 8], [S, WALL_HEIGHT, T], style.wall, 0.28, room.wallX, [0, 90, 0])
+    // Plain wall boxes in the paper's base colour, papered on the room side. The pattern repeats at
+    // its drawn size and both walls start it from the back corner, so it meets there.
+    const base = style.wall.includes('tiles') ? '#D7F2FA' : '#FFD3DF'
+    part(room.wallZ, 'box', [c, F + WALL_HEIGHT / 2, B + T / 2], [S + T, WALL_HEIGHT, T], base, [0, 0, 0], 0.35)
+    part(room.wallX, 'box', [B + T / 2, F + WALL_HEIGHT / 2, c], [S, WALL_HEIGHT, T], base, [0, 90, 0], 0.28)
+    texturedFace(room.wallZ, [c, F + WALL_HEIGHT / 2, B - 0.003], [S, WALL_HEIGHT, 1], [0, 0, 0], style.wall, 0.35, -K, 0)
+    texturedFace(room.wallX, [B - 0.003, F + WALL_HEIGHT / 2, c], [S, WALL_HEIGHT, 1], [0, 90, 0], style.wall, 0.28, 0, K)
   }
-  part(room.wallZ, 'box', [8, F + 0.19, B - 0.012], [S, 0.38, 0.025], '#FFF6EE')
-  part(room.wallX, 'box', [B - 0.012, F + 0.19, 8], [0.025, 0.38, S], '#FFF6EE')
-  part(room.wallZ, 'box', [8, F + 0.39, B - 0.02], [S, 0.035, 0.045], '#FF9EB8')
-  part(room.wallX, 'box', [B - 0.02, F + 0.39, 8], [0.045, 0.035, S], '#FF9EB8')
-  part(room.wallZ, 'box', [8 + T / 2, F + WALL_HEIGHT + 0.02, B + T / 2], [S + T + 0.06, 0.05, T + 0.06], '#FFFFFF')
-  part(room.wallX, 'box', [B + T / 2, F + WALL_HEIGHT + 0.02, 8], [T + 0.06, 0.05, S + 0.06], '#FFFFFF')
+  part(room.wallZ, 'box', [c, F + 0.19, B - 0.012], [S, 0.38, 0.025], '#FFF6EE')
+  part(room.wallX, 'box', [B - 0.012, F + 0.19, c], [0.025, 0.38, S], '#FFF6EE')
+  part(room.wallZ, 'box', [c, F + 0.39, B - 0.02], [S, 0.035, 0.045], '#FF9EB8')
+  part(room.wallX, 'box', [B - 0.02, F + 0.39, c], [0.045, 0.035, S], '#FF9EB8')
+  part(room.wallZ, 'box', [c + T / 2, F + WALL_HEIGHT + 0.02, B + T / 2], [S + T + 0.06, 0.05, T + 0.06], '#FFFFFF')
+  part(room.wallX, 'box', [B + T / 2, F + WALL_HEIGHT + 0.02, c], [T + 0.06, 0.05, S + 0.06], '#FFFFFF')
   return room
 }
 
@@ -267,12 +281,8 @@ function buildExitArrows(style: RoomStyle) {
     [A + 0.12, 8, 90],
     [8, A + 0.12, 0]
   ]) {
-    const g = group(undefined, [x, F + 0.006, z], [0, yaw, 0])
-    part(g, 'cyl', [0, 0, 0], [0.32, 0.006, 0.2], '#FFFFFF', [0, 0, 0], 0.5)
-    for (const dz of [-0.04, 0.03]) {
-      part(g, 'box', [-0.035, 0.006, dz], [0.1, 0.008, 0.028], style.door, [0, 40, 0], 0.9)
-      part(g, 'box', [0.035, 0.006, dz], [0.1, 0.008, 0.028], style.door, [0, -40, 0], 0.9)
-    }
+    // a centimetre up, so they sit on top of tiled or rug-covered floors instead of fighting them
+    model(undefined, `arrow_${style.arrow}.glb`, [x, F + 0.01, z], [0, yaw, 0])
   }
 }
 
@@ -284,39 +294,16 @@ function buildUpArrow() {
   const cx = (UP_TILE.x0 + UP_TILE.x1) / 2
   const cz = (UP_TILE.z0 + UP_TILE.z1) / 2
   // The chevrons point along local -Z; turned 45 degrees they point at the building centre.
-  const g = group(undefined, [cx, F + 0.006, cz], [0, 45, 0])
-  part(g, 'cyl', [0, 0, 0], [0.36, 0.006, 0.36], '#E3F7D4', [0, 0, 0], 0.6)
-  part(g, 'cyl', [0, 0.002, 0], [0.3, 0.006, 0.3], '#FFFFFF', [0, 0, 0], 0.5)
-  for (const dz of [-0.06, 0.02, 0.1]) {
-    part(g, 'box', [-0.038, 0.006, dz], [0.11, 0.008, 0.03], '#6CCB55', [0, 40, 0], 1)
-    part(g, 'box', [0.038, 0.006, dz], [0.11, 0.008, 0.03], '#6CCB55', [0, -40, 0], 1)
-  }
-  // A tiny leafy sprig so it reads as "to the park".
-  part(g, 'sphere', [0.1, 0.01, 0.11], [0.05, 0.012, 0.03], '#7AD565', [0, 30, 0], 0.8)
-  part(g, 'sphere', [0.12, 0.01, 0.07], [0.05, 0.012, 0.03], '#7AD565', [0, -30, 0], 0.8)
+  model(undefined, 'up_tile.glb', [cx, F + 0.01, cz], [0, 45, 0])
 }
 
 /** Fairy lights strung along the top of both walls. */
-function buildFairyLights(room: Room) {
-  const colors = ['#FF8FAB', '#FFD166', '#8BD3C7', '#B8A1FF']
-  const n = 11
-  for (let i = 0; i < n; i++) {
-    const f = i / (n - 1)
-    const sag = 0.05 * Math.abs(Math.sin(f * Math.PI * 3))
-    const y = F + WALL_HEIGHT - 0.05 - sag
-    part(room.decorZ, 'sphere', [A + 0.1 + f * (S - 0.2), y, B - 0.03], [0.05, 0.06, 0.05], colors[i % 4], [0, 0, 0], 1.6)
-    part(room.decorX, 'sphere', [B - 0.03, y, A + 0.1 + f * (S - 0.2)], [0.05, 0.06, 0.05], colors[(i + 2) % 4], [0, 0, 0], 1.6)
-  }
-}
-
-/** A fluffy round bath mat in the middle of the bathroom. */
-function buildBathMat() {
-  part(undefined, 'cyl', [7.6, F + 0.008, 7.6], [0.8, 0.016, 0.8], '#A8E6CF')
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2
-    part(undefined, 'sphere', [7.6 + Math.cos(a) * 0.38, F + 0.015, 7.6 + Math.sin(a) * 0.38], [0.08, 0.035, 0.08], '#FFFFFF')
-  }
-  part(undefined, 'cyl', [7.6, F + 0.012, 7.6], [0.45, 0.016, 0.45], '#FFFFFF')
+function buildFairyLights(room: Room, S: number) {
+  // One modelled string, hung along each wall (it hides with its wall), stretched to fit a bigger room.
+  const B = A + S
+  const c = A + S / 2
+  setScale(model(room.decorZ, 'fairy_lights.glb', [c, F, B]), S / 3.2, 1, 1)
+  setScale(model(room.decorX, 'fairy_lights.glb', [B, F, c], [0, 90, 0]), S / 3.2, 1, 1)
 }
 
 function wallSystem(dt: number) {

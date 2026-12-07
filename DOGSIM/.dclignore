@@ -24,3 +24,10 @@ tools
 *.py
 
 _backup_boss_fight
+
+# deprecated AI docs, not part of the scene
+dclcontext
+
+# textures no longer used by the scene (kept in the folder, left out of the upload)
+assets/textures/poster.png
+assets/textures/window.png

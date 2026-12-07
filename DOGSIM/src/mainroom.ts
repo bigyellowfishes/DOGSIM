@@ -1,6 +1,6 @@
 import { Entity, MeshRenderer } from '@dcl/sdk/ecs'
-import { FLOOR_Y, ROOM_MAX, ROOM_MIN, WALL_HEIGHT } from './config'
-import { paint, paintTexture, part } from './parts'
+import { FLOOR_Y, ROOM_MAX, ROOM_MIN, SHIFT, WALL_HEIGHT } from './config'
+import { model, paint, paintTexture, part, TEXTURE_METRES } from './parts'
 
 // Main room extras: the two back walls with clear window openings and simple curtains, and a raised
 // nap area in the back corner: a plain box with a railing, a two-step staircase on its left and right
@@ -16,7 +16,7 @@ const H = WALL_HEIGHT
 const WALL_BASE = '#FFD3DF' // the wallpaper's background pink, for the wall's edges and back
 
 /** The window openings: centred along each wall above the nap area. */
-const WIN = { c: 9.0, half: 0.34, y0: F + 0.56, y1: F + 1.12 }
+const WIN = { c: 9.0 + SHIFT, half: 0.34, y0: F + 0.56, y1: F + 1.12 }
 
 type P = { x: number; z: number }
 type Rect = { x0: number; x1: number; z0: number; z1: number; dogOk?: boolean }
@@ -44,23 +44,27 @@ function wallPiece(
   const midY = (y0 + y1) / 2
   const u0 = (a0 - span[0]) / (span[1] - span[0])
   const u1 = (a1 - span[0]) / (span[1] - span[0])
+  // the wallpaper repeats at its drawn size along a bigger wall; both walls start it from the corner
+  const K = (span[1] - span[0]) / TEXTURE_METRES
   const v0 = (y0 - F) / H
   const v1 = (y1 - F) / H
   if (along === 'x') {
     const box = part(parent, 'box', [mid, midY, B + T / 2], [len, y1 - y0, T])
     paint(box, WALL_BASE, 0.3)
     const face = part(parent, 'none', [mid, midY, B - 0.003], [len, y1 - y0, 1])
-    MeshRenderer.setPlane(face, [u0, v0, u1, v0, u1, v1, u0, v1, u0, v0, u1, v0, u1, v1, u0, v1])
-    paintTexture(face, tex, glow)
+    const a = (u0 - 1) * K
+    const b = (u1 - 1) * K
+    MeshRenderer.setPlane(face, [a, v0, b, v0, b, v1, a, v1, a, v0, b, v0, b, v1, a, v1])
+    paintTexture(face, tex, glow, true)
   } else {
     const box = part(parent, 'box', [B + T / 2, midY, mid], [T, y1 - y0, len])
     paint(box, WALL_BASE, 0.25)
     // Turned a quarter turn: the plane's own x then runs towards -Z, so flip u to match.
     const face = part(parent, 'none', [B - 0.003, midY, mid], [len, y1 - y0, 1], undefined, [0, 90, 0])
-    const w0 = 1 - u1
-    const w1 = 1 - u0
+    const w0 = (1 - u1) * K
+    const w1 = (1 - u0) * K
     MeshRenderer.setPlane(face, [w0, v0, w1, v0, w1, v1, w0, v1, w0, v0, w1, v0, w1, v1, w0, v1])
-    paintTexture(face, tex, glow)
+    paintTexture(face, tex, glow, true)
   }
 }
 
@@ -85,43 +89,19 @@ export function buildWindowWalls(wallZ: Entity, wallX: Entity, decorZ: Entity, d
 }
 
 /**
- * A plain white frame and sill, a rod, and a simple curtain each side. Built for the +Z wall, or
- * turned onto the +X wall with onX. Positions are (a, y, d): a along the wall, d out into the room.
+ * The window dressing is modelled (assets/props/window.glb): frame, cross bars, sill with a potted
+ * plant, rod with finials and gathered curtains. It's built for the +Z wall; on the +X wall the same
+ * model is turned a quarter turn.
  */
 function windowDressing(parent: Entity, onX: boolean) {
-  const at = (a: number, y: number, d: number): [number, number, number] =>
-    onX ? [B - d, y, a] : [a, y, B - d]
-  const size = (alongLen: number, h: number, depth: number): [number, number, number] =>
-    onX ? [depth, h, alongLen] : [alongLen, h, depth]
-  const c = WIN.c
-  const w = WIN.half
-  const midY = (WIN.y0 + WIN.y1) / 2
-  const winH = WIN.y1 - WIN.y0
-  const CURTAIN = '#FFB3C6'
-
-  // Frame round the opening, lining its inside edges, and a simple sill.
-  part(parent, 'box', at(c, WIN.y1 + 0.02, 0.0), size(w * 2 + 0.08, 0.04, 0.04), '#FFFFFF')
-  part(parent, 'box', at(c - w - 0.02, midY, 0.0), size(0.04, winH + 0.08, 0.04), '#FFFFFF')
-  part(parent, 'box', at(c + w + 0.02, midY, 0.0), size(0.04, winH + 0.08, 0.04), '#FFFFFF')
-  part(parent, 'box', at(c, WIN.y1 - 0.005, -T / 2), size(w * 2, 0.01, T), '#FFFFFF')
-  part(parent, 'box', at(c - w + 0.005, midY, -T / 2), size(0.01, winH, T), '#FFFFFF')
-  part(parent, 'box', at(c + w - 0.005, midY, -T / 2), size(0.01, winH, T), '#FFFFFF')
-  part(parent, 'box', at(c, WIN.y0 - 0.01, 0.03), size(w * 2 + 0.12, 0.03, 0.1), '#FFFFFF')
-
-  // Rod and one plain curtain panel each side of the window.
-  const rodY = WIN.y1 + 0.08
-  part(parent, 'cyl', at(c, rodY, 0.06), [0.018, w * 2 + 0.34, 0.018], '#FFFFFF', onX ? [90, 0, 0] : [0, 0, 90])
-  for (const s of [-1, 1]) {
-    const top = rodY - 0.01
-    const bottom = WIN.y0 - 0.06
-    part(parent, 'box', at(c + s * (w + 0.06), (top + bottom) / 2, 0.07), size(0.16, top - bottom, 0.02), CURTAIN)
-  }
+  if (onX) model(parent, 'window.glb', [B, F, WIN.c], [0, 90, 0])
+  else model(parent, 'window.glb', [WIN.c, F, B])
 }
 
 // ---------------------------------------------------------------- nap area
 
 /** The raised platform in the back corner. */
-const NAP = { x0: 8.3, z0: 8.3, top: F + 0.18 }
+const NAP = { x0: 8.3 + SHIFT, z0: 8.3 + SHIFT, top: F + 0.18 }
 const STEP_H = (NAP.top - F) / 3
 const STEP_D = 0.13 // depth of each step
 const GAP_HALF = 0.25 // half the width of each staircase
@@ -129,6 +109,12 @@ const GAP_HALF = 0.25 // half the width of each staircase
 // little stub of railing between them for anyone to snag on.
 const STAIR_C = NAP.x0 + GAP_HALF // where along each open side its staircase sits
 const STAIR_END = STAIR_C + GAP_HALF
+
+/** The middles of the two dog beds on the platform (purple, then mint), as modelled in nap_area.glb. */
+export const NAP_BEDS: P[] = [
+  { x: 9.25 + SHIFT, z: 8.9 + SHIFT },
+  { x: 8.9 + SHIFT, z: 9.25 + SHIFT }
+]
 
 /** The two staircases: one on the left (x0) side and one on the right (z0) side. */
 const STAIRS = [
@@ -211,67 +197,20 @@ export function napWaypoint(cur: P, goal: P): P {
 }
 
 export function buildNapArea() {
-  const top = NAP.top
-  const BOX = '#FFF6EE'
-  // The platform: a plain box with a soft lavender top.
-  part(undefined, 'box', [(NAP.x0 + B) / 2, (F + top) / 2, (NAP.z0 + B) / 2], [B - NAP.x0, top - F, B - NAP.z0], BOX)
-  part(undefined, 'box', [(NAP.x0 + B) / 2 + 0.01, top + 0.005, (NAP.z0 + B) / 2 + 0.01], [B - NAP.x0 - 0.04, 0.01, B - NAP.z0 - 0.04], '#E9DDFB')
-
-  // Two steps up on the left side and two on the right, meeting round the front corner.
-  for (let i = 1; i <= 2; i++) {
-    const h = STEP_H * i
-    const depth = STEP_D * (3 - i) // the lower step sticks out further
-    const x0 = NAP.x0 - depth
-    const z0 = NAP.z0 - depth
-    part(undefined, 'box', [(x0 + NAP.x0) / 2, F + h / 2, (z0 + STAIR_END) / 2], [NAP.x0 - x0, h, STAIR_END - z0], BOX)
-    part(undefined, 'box', [(x0 + STAIR_END) / 2, F + h / 2, (z0 + NAP.z0) / 2], [STAIR_END - x0, h, NAP.z0 - z0], BOX)
-    // A pink edge on each step.
-    part(undefined, 'box', [x0 + 0.006, F + h - 0.005, (z0 + STAIR_END) / 2], [0.014, 0.012, STAIR_END - z0], '#FF9EB8')
-    part(undefined, 'box', [(x0 + STAIR_END) / 2, F + h - 0.005, z0 + 0.006], [STAIR_END - x0, 0.012, 0.014], '#FF9EB8')
-  }
-
-  // White railing along both open sides, with gaps at the stairs.
-  const railH = 0.22
-  const segments: [number, number][] = [[STAIR_END, B]]
-  for (const [a0, a1] of segments) {
-    railRun(true, a0, a1, top, railH) // along the left side (x = x0)
-    railRun(false, a0, a1, top, railH) // along the right side (z = z0)
-  }
-
-  // Two simple dog beds on top.
-  bed(9.25, 8.9, '#C9B6F5', '#F3ECFF')
-  bed(8.9, 9.25, '#A8E6CF', '#EFFFF8')
+  // The platform, steps, railings and the two dog beds are modelled (assets/props/nap_area.glb).
+  model(undefined, 'nap_area.glb', [8 + SHIFT, F, 8 + SHIFT])
+  // Railings to walk round, along both open sides; the gaps are where the stairs are.
+  railRun(true, STAIR_END, B)
+  railRun(false, STAIR_END, B)
 }
 
-/** A run of railing: posts plus a top and middle rail, and a thin obstacle so nobody walks through. */
-function railRun(alongZ: boolean, a0: number, a1: number, top: number, railH: number) {
+/** A run of railing as a thin obstacle, so nobody walks through it. */
+function railRun(alongZ: boolean, a0: number, a1: number) {
   if (a1 - a0 < 0.01) return
   const fixed = alongZ ? NAP.x0 : NAP.z0
-  const len = a1 - a0
-  const posts = Math.max(2, Math.round(len / 0.3) + 1)
-  for (let i = 0; i < posts; i++) {
-    const a = a0 + (len * i) / (posts - 1)
-    const pos: [number, number, number] = alongZ ? [fixed, top + railH / 2, a] : [a, top + railH / 2, fixed]
-    part(undefined, 'box', pos, [0.03, railH, 0.03], '#FFFFFF')
-  }
-  for (const y of [top + railH, top + railH / 2]) {
-    const pos: [number, number, number] = alongZ ? [fixed, y, (a0 + a1) / 2] : [(a0 + a1) / 2, y, fixed]
-    const sz: [number, number, number] = alongZ ? [0.025, 0.025, len] : [len, 0.025, 0.025]
-    part(undefined, 'box', pos, sz, '#FFFFFF')
-  }
   NAP_OBSTACLES.push(
     alongZ
       ? { x0: fixed - 0.02, x1: fixed + 0.02, z0: a0, z1: a1 }
       : { x0: a0, x1: a1, z0: fixed - 0.02, z1: fixed + 0.02 }
   )
-}
-
-function bed(x: number, z: number, rim: string, cushion: string) {
-  const top = NAP.top
-  part(undefined, 'cyl', [x, top + 0.025, z], [0.46, 0.05, 0.46], rim)
-  part(undefined, 'cyl', [x, top + 0.055, z], [0.32, 0.03, 0.32], cushion)
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2
-    part(undefined, 'sphere', [x + Math.cos(a) * 0.19, top + 0.07, z + Math.sin(a) * 0.19], [0.11, 0.09, 0.11], rim)
-  }
 }

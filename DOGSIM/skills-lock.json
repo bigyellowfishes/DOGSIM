@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "skills": {
+    "add-3d-models": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "add-3d-models/SKILL.md",
+      "computedHash": "cd857c14e286429f44afe1e517bfbb39e892b0c5038acbec952178c8dd35ad68"
+    },
+    "add-interactivity": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "add-interactivity/SKILL.md",
+      "computedHash": "69080cff362f2d155dc39f717b148d7266fe560cbce4b37f8309a8d8f9bfbe8c"
+    },
+    "advanced-input": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "advanced-input/SKILL.md",
+      "computedHash": "37582881539372bf540fa2f51428d0f2448aef9416b5976fa035e4bebd04a03a"
+    },
+    "advanced-rendering": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "advanced-rendering/SKILL.md",
+      "computedHash": "c3c72894422ea9a3656f98461a30e6e2a926826db3220fa9e03cfb41b7aa1fd7"
+    },
+    "animations-tweens": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "animations-tweens/SKILL.md",
+      "computedHash": "50712301173643d5d65fadac35d87fade65dbe14d5b256d0cc4e28d118cfd7c6"
+    },
+    "audio-analysis": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "audio-analysis/SKILL.md",
+      "computedHash": "39e18f1930fdcb49597f8579a19ac8f1561edccf52737ce185f6680fff0a83a5"
+    },
+    "audio-video": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "audio-video/SKILL.md",
+      "computedHash": "79b3669c6488d9ddf2a554b474310bda9c7180c28bc8851698f13714a22ef61d"
+    },
+    "authoritative-server": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "authoritative-server/SKILL.md",
+      "computedHash": "f6832abebca5042cfc86da4d2a81e24cc1442d18a8545554cebc8e6cdbc11603"
+    },
+    "avatar-animations": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "avatar-animations/SKILL.md",
+      "computedHash": "a4f43572394f16fb347fb5991a1352570898896a2a4ba330eff4b5455c37f333"
+    },
+    "build-ui": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "build-ui/SKILL.md",
+      "computedHash": "5b4f177409384c76c381ce1a63cefcc6b39479ac59c5b0454c4e5ff706cb8618"
+    },
+    "camera-control": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "camera-control/SKILL.md",
+      "computedHash": "5a98cd6ed91ce21480336da9cd662765aeacf2410e29c62875e73e70206e88e9"
+    },
+    "composites": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "composites/SKILL.md",
+      "computedHash": "aaf12a8f4caf08a781de584167c0c7ddd047cb5085971a124d11f3baf0498f7c"
+    },
+    "creator-hub-mcp": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "creator-hub-mcp/SKILL.md",
+      "computedHash": "1dc43fe8590e084a8106475b5d07f53d770070c7003f31d717091028a6e09f85"
+    },
+    "dcl-gdd": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "dcl-gdd/SKILL.md",
+      "computedHash": "efab3200a05ba7522a035e583680778e8ebf9756ebbdcadb864664c63afe9cfe"
+    },
+    "dcl-prototype": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "dcl-prototype/SKILL.md",
+      "computedHash": "9afe9a86a42c4b556856f065c81580ec956546e455910ccbd5e54c2294d88260"
+    },
+    "fonts": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "fonts/SKILL.md",
+      "computedHash": "38e4f0d72cbc2b6ee82d2b223a21703a72b4c3067669af7a64c6488569e467a7"
+    },
+    "htn-npcs": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "htn-npcs/SKILL.md",
+      "computedHash": "a70200f6b8bae6f45bc5c0a0fea2a80b99d3117a520fe424743eb4bce8e0dc0c"
+    },
+    "lighting-environment": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "lighting-environment/SKILL.md",
+      "computedHash": "f28200da27adcd831914928e346f8c7f54eb3e4e9cefd9468c5ff2ff868e0c8d"
+    },
+    "multiplayer-sync": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "multiplayer-sync/SKILL.md",
+      "computedHash": "8c6f41909f704b3e12e4f84c4cfdd78c60e059a8f4ecccc21f66bcf66633e5bf"
+    },
+    "nft-blockchain": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "nft-blockchain/SKILL.md",
+      "computedHash": "7e7c103a594a15ced99293f299733a31834b77d50247b2bab0e0581e35309e2d"
+    },
+    "npcs": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "npcs/SKILL.md",
+      "computedHash": "b8e0a87eb5240a69d0e6afaa02fc4a66d0f1f9385cbc4dcb71d334652df7e9e9"
+    },
+    "optimize-scene": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "optimize-scene/SKILL.md",
+      "computedHash": "872e8e24de418b9b0664f06975aeab60a29e93695865566fe974ab476bee938b"
+    },
+    "particle-system": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "particle-system/SKILL.md",
+      "computedHash": "eed69b445522edde9026c6b8eb8fbff4fe2c7c34ae3c7a1fdf7fc6eedecf2d4c"
+    },
+    "player-avatar": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "player-avatar/SKILL.md",
+      "computedHash": "da60fc6f87b81d6cc9ceedb03491bb2506312cae9d95a0fdee2d339ff60cd3bf"
+    },
+    "player-physics": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "player-physics/SKILL.md",
+      "computedHash": "81fa03005ae10c11655fbf1ed433c6a1c85d9132311733b4806d8a2880563e7f"
+    },
+    "promote-scene": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "promote-scene/SKILL.md",
+      "computedHash": "0a8a698670fb265da5a705b24ed8ae12f1446d1efed2ce6440451f11dbe7c96b"
+    },
+    "report-sdk-issue": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "report-sdk-issue/SKILL.md",
+      "computedHash": "802e58181bf07261bd07afaae36926db71d5181440207e343b351e344ca2a26a"
+    },
+    "scene-feedback": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "scene-feedback/SKILL.md",
+      "computedHash": "e7c4d97c87330c926f75a540dcdf37318d436397a27baaad63910ebd96da8271"
+    },
+    "scene-retro": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "scene-retro/SKILL.md",
+      "computedHash": "cef57c8b2306b5463abcef5230ffcadbc24462c118a069dea892bc5edf8d8600"
+    },
+    "scene-runtime": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "scene-runtime/SKILL.md",
+      "computedHash": "2eacd09099e70c9816d6cdf0db38ba972af842f835e857b54358efceb2c88d79"
+    },
+    "script-components": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "script-components/SKILL.md",
+      "computedHash": "16a59e37088de9d58fdca68edddc4a709bab7008740d79c1252bb10f43607d3e"
+    },
+    "sdk-scenes": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "sdk-scenes/SKILL.md",
+      "computedHash": "bd211cf22259f260986a405766d4f219d9b401b917dada2c7a013196338ec251"
+    },
+    "smart-wearables": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "smart-wearables/SKILL.md",
+      "computedHash": "98520032d01d1cf5fa2118f3aefc63d6e84be253bf55e4a5a70a7890150c8d3b"
+    },
+    "unity-explorer-mcp": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "unity-explorer-mcp/SKILL.md",
+      "computedHash": "70207d6f5a01d67386dea9814e484a43891b148845d6346e5439a223e806935b"
+    },
+    "wearables": {
+      "source": "decentraland/sdk-skills",
+      "sourceType": "github",
+      "skillPath": "wearables/SKILL.md",
+      "computedHash": "32879998108ec49fae42de57144e278c93178f23593b8676c325a38983742b01"
+    }
+  }
+}

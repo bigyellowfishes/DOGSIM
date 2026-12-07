@@ -1,8 +1,12 @@
-import { Entity } from '@dcl/sdk/ecs'
-import { FLOOR_Y } from './config'
-import { group, part } from './parts'
+import { Animator, AudioSource, AvatarShape, engine, Entity, GltfContainer, Transform } from '@dcl/sdk/ecs'
+import { getPlayer } from '@dcl/sdk/players'
+import { Vector3 } from '@dcl/sdk/math'
+import { AVATAR_SCALE, FLOOR_Y } from './config'
+import { group, paint, part } from './parts'
+import { Pup, pupScale } from './pups'
 
-// Both characters are chibi models built from primitives. They face +Z with their feet at y = 0.
+// The carer is a chibi model built from primitives; the pups are rigged GLB models (see pups.ts).
+// Both face +Z with their feet at y = 0.
 
 export type VetModel = {
   root: Entity
@@ -12,18 +16,24 @@ export type VetModel = {
   handR: Entity
   handL: Entity
   eyes: Entity[]
+  /** The skin and hair parts (to tint with the player's colours). */
+  skin: Entity[]
+  hair: Entity[]
 }
 
 export type DogModel = {
+  /** Positioned, turned and shown or hidden by the game. */
   root: Entity
+  /** Hops and bounces on top of the clips. */
   bob: Entity
-  torso: Entity
-  head: Entity
-  tail: Entity
-  legs: Entity[]
-  eyes: Entity[]
-  tongue: Entity
-  ears: Entity[]
+  /** The GLB with its Animator. */
+  model: Entity
+  /** Plays the barks. */
+  voice: Entity
+  pup: Pup
+  /** The clip playing now, and its speed. */
+  clip: string
+  speed: number
 }
 
 const SKIN = '#FFE0C7'
@@ -36,9 +46,11 @@ const BLUSH = '#FF9EB5'
 const INK = '#3B2B3B'
 
 export const EYE_SCALE_VET = { x: 0.034, y: 0.05, z: 0.02 }
-export const EYE_SCALE_DOG = { x: 0.04, y: 0.046, z: 0.02 }
 
 export function buildVet(x: number, z: number): VetModel {
+  // (the skin and hair parts are kept, so the carer can take on the player's own colours)
+  const skinParts: Entity[] = []
+  const hairParts: Entity[] = []
   const root = group(undefined, [x, FLOOR_Y, z])
   const body = group(root, [0, 0, 0])
 
@@ -61,16 +73,17 @@ export function buildVet(x: number, z: number): VetModel {
   part(body, 'sphere', [0.1, 0.15, 0], [0.065, 0.09, 0.065], JUMPER)
   const handL = part(body, 'sphere', [-0.108, 0.095, 0.015], [0.05, 0.05, 0.05], SKIN)
   const handR = part(body, 'sphere', [0.108, 0.095, 0.015], [0.05, 0.05, 0.05], SKIN)
+  skinParts.push(handL, handR)
 
   // Big round head.
   const head = group(body, [0, 0.33, 0])
-  part(head, 'sphere', [0, 0, 0], [0.24, 0.23, 0.23], SKIN)
+  skinParts.push(part(head, 'sphere', [0, 0, 0], [0.24, 0.23, 0.23], SKIN))
   // Hair: a cap over the back of the head, bangs, and two buns with pink bows.
-  part(head, 'sphere', [0, 0.025, -0.02], [0.255, 0.24, 0.235], HAIR)
-  part(head, 'sphere', [0, 0.085, 0.055], [0.2, 0.075, 0.12], HAIR)
-  part(head, 'sphere', [-0.065, 0.075, 0.075], [0.09, 0.06, 0.07], HAIR, [0, 0, 20])
+  hairParts.push(part(head, 'sphere', [0, 0.025, -0.02], [0.255, 0.24, 0.235], HAIR))
+  hairParts.push(part(head, 'sphere', [0, 0.085, 0.055], [0.2, 0.075, 0.12], HAIR))
+  hairParts.push(part(head, 'sphere', [-0.065, 0.075, 0.075], [0.09, 0.06, 0.07], HAIR, [0, 0, 20]))
   for (const s of [-1, 1]) {
-    part(head, 'sphere', [s * 0.12, 0.09, -0.03], [0.09, 0.09, 0.09], HAIR)
+    hairParts.push(part(head, 'sphere', [s * 0.12, 0.09, -0.03], [0.09, 0.09, 0.09], HAIR))
     part(head, 'sphere', [s * 0.15, 0.13, -0.01], [0.05, 0.04, 0.03], PINK, [0, 0, s * 30])
     part(head, 'sphere', [s * 0.11, 0.15, -0.01], [0.05, 0.04, 0.03], PINK, [0, 0, -s * 30])
   }
@@ -85,86 +98,139 @@ export function buildVet(x: number, z: number): VetModel {
   }
   part(head, 'sphere', [0, -0.045, 0.108], [0.022, 0.012, 0.01], '#E0607E')
 
-  return { root, body, footL, footR, handR, handL, eyes }
+  return { root, body, footL, footR, handR, handL, eyes, skin: skinParts, hair: hairParts }
 }
 
-// Corgi colours: warm peach-orange coat, creamy white fluff, pink ears and collar, gold tag.
-const FUR = '#F0AE72'
-const WHITE = '#FFF8F0'
-const EAR_PINK = '#F7A9A8'
-const COLLAR = '#F2858A'
-const GOLD = '#F6D46A'
-const NOSE = '#3A2626'
-const EYE = '#3B2220'
+/**
+ * The clips in every pup's GLB. Body clips key every bone, because Unity (which runs the
+ * explorer) leaves a bone where the last clip put it if the next clip says nothing about it.
+ * blink and pant are face-only overlays and are not used here.
+ */
+export const CLIP_NAMES = ['idle', 'walk', 'run', 'happy', 'sit', 'bark', 'sleep', 'eat', 'drink']
 
-export function buildDog(x: number, z: number): DogModel {
+export function buildDog(x: number, z: number, pup: Pup): DogModel {
   const root = group(undefined, [x, FLOOR_Y, z])
   const bob = group(root, [0, 0, 0])
+  const model = engine.addEntity()
+  Transform.create(model, { parent: bob })
+  const voice = engine.addEntity()
+  Transform.create(voice, { parent: bob, position: Vector3.create(0, 0.25, 0.1) })
+  const dog: DogModel = { root, bob, model, voice, pup, clip: '', speed: 1 }
+  setPupBreed(dog, pup)
+  return dog
+}
 
-  // Four short stubby legs pivoting at the hip: white front legs, orange back legs, white paws.
-  const legs: Entity[] = []
-  for (const [lx, lz] of [
-    [-0.058, 0.1],
-    [0.058, 0.1],
-    [-0.062, -0.1],
-    [0.062, -0.1]
-  ]) {
-    const front = lz > 0
-    const hip = group(bob, [lx, 0.07, lz])
-    part(hip, 'cyl', [0, -0.03, 0], [0.058, 0.06, 0.058], front ? WHITE : FUR)
-    part(hip, 'sphere', [0, -0.058, 0.01], [0.066, 0.042, 0.078], WHITE)
-    legs.push(hip)
+/** Swaps the pup for another breed (used each time a new pup arrives). */
+export function setPupBreed(dog: DogModel, pup: Pup) {
+  dog.pup = pup
+  const s = pupScale(pup)
+  Transform.getMutable(dog.model).scale = Vector3.create(s, s, s)
+  // clicks are worked out in maths, so the model needs no colliders
+  GltfContainer.createOrReplace(dog.model, {
+    src: `assets/dogs/${pup.id}.glb`,
+    visibleMeshesCollisionMask: 0,
+    invisibleMeshesCollisionMask: 0
+  })
+  Animator.createOrReplace(dog.model, {
+    states: CLIP_NAMES.map((clip) => ({ clip, playing: clip === 'idle', loop: clip !== 'bark', speed: 1 }))
+  })
+  dog.clip = 'idle'
+  dog.speed = 1
+}
+
+/**
+ * Real bark recordings in three sizes: little yaps (Chihuahua to Dachshund), middling woofs (Beagle
+ * to Samoyed) and big booming barks (Boxer to Great Dane). One is picked at random each time.
+ */
+const BARK_SETS = { small: 9, medium: 4, big: 9 }
+
+function barkSize(p: DogModel['pup']): keyof typeof BARK_SETS {
+  return p.h <= 0.45 ? 'small' : p.h < 0.6 ? 'medium' : 'big'
+}
+
+/** One bark sized to the pup, with a touch of pitch variety so repeats don't sound identical. */
+export function playBark(dog: DogModel) {
+  const size = barkSize(dog.pup)
+  const src = `assets/sounds/bark-${size}-${1 + Math.floor(Math.random() * BARK_SETS[size])}.mp3`
+  AudioSource.playSound(dog.voice, src, true)
+  const a = AudioSource.getMutable(dog.voice)
+  a.loop = false
+  a.volume = 0.8
+  // the smallest of each size a little higher, the largest a little lower
+  const lo = size === 'small' ? 0.32 : size === 'medium' ? 0.46 : 0.6
+  const hi = size === 'small' ? 0.45 : size === 'medium' ? 0.58 : 0.72
+  const t = Math.min(1, Math.max(0, (dog.pup.h - lo) / (hi - lo)))
+  a.pitch = (1.08 - t * 0.14) * (0.96 + Math.random() * 0.08)
+  // heard at the same volume wherever the camera is, like everything else in the diorama
+  a.global = true
+}
+
+/** Plays one clip (only touching the Animator when the clip or its speed actually changes). */
+export function playPupClip(dog: DogModel, clip: string, speed = 1) {
+  if (dog.clip !== clip) {
+    Animator.playSingleAnimation(dog.model, clip, true)
+    dog.clip = clip
+    dog.speed = -1
   }
-
-  // Long loaf-shaped body: orange back, white tummy, fluffy white chest ruff.
-  const torso = group(bob, [0, 0.125, 0])
-  part(torso, 'sphere', [0, 0.005, -0.01], [0.2, 0.15, 0.34], FUR)
-  part(torso, 'sphere', [0, -0.04, 0], [0.17, 0.1, 0.3], WHITE)
-  part(torso, 'sphere', [0, -0.005, 0.12], [0.17, 0.16, 0.13], WHITE)
-  part(torso, 'sphere', [-0.05, -0.03, 0.14], [0.08, 0.09, 0.07], WHITE, [0, 0, 20])
-  part(torso, 'sphere', [0.05, -0.03, 0.14], [0.08, 0.09, 0.07], WHITE, [0, 0, -20])
-  part(torso, 'sphere', [0, -0.055, 0.15], [0.07, 0.07, 0.06], WHITE)
-  // Pink collar with a round gold tag hanging at the front.
-  part(torso, 'cyl', [0, 0.065, 0.12], [0.155, 0.026, 0.13], COLLAR, [35, 0, 0])
-  part(torso, 'box', [0, 0.028, 0.188], [0.01, 0.025, 0.008], GOLD, [0, 0, 0], 0.5)
-  part(torso, 'cyl', [0, 0.005, 0.192], [0.042, 0.01, 0.042], GOLD, [90, 0, 0], 0.5)
-
-  // Fluffy tail sticking up, orange with a white tip.
-  const tail = group(torso, [0, 0.04, -0.165])
-  part(tail, 'sphere', [0, 0.035, -0.01], [0.06, 0.085, 0.06], FUR, [-25, 0, 0])
-  part(tail, 'sphere', [0, 0.08, -0.025], [0.052, 0.06, 0.052], WHITE, [-25, 0, 0])
-
-  // Big round head: orange with a white stripe, puffy white cheeks, a big nose and an open smile.
-  const head = group(torso, [0, 0.145, 0.15])
-  part(head, 'sphere', [0, 0, 0], [0.25, 0.22, 0.21], FUR)
-  part(head, 'sphere', [0, 0.035, 0.085], [0.05, 0.15, 0.05], WHITE)
-  part(head, 'sphere', [0, -0.05, 0.055], [0.22, 0.13, 0.15], WHITE)
-  part(head, 'sphere', [-0.085, -0.055, 0.03], [0.08, 0.08, 0.09], WHITE)
-  part(head, 'sphere', [0.085, -0.055, 0.03], [0.08, 0.08, 0.09], WHITE)
-  part(head, 'sphere', [0, -0.025, 0.1], [0.11, 0.08, 0.09], WHITE)
-  part(head, 'sphere', [0, -0.005, 0.145], [0.052, 0.036, 0.036], NOSE)
-  part(head, 'sphere', [0.01, 0.006, 0.16], [0.016, 0.009, 0.008], '#FFFFFF', [0, 0, 0], 1)
-  part(head, 'sphere', [0, -0.058, 0.125], [0.062, 0.036, 0.03], '#B8475A')
-
-  // Tall rounded ears with pink insides.
-  const ears: Entity[] = []
-  for (const s of [-1, 1]) {
-    const ear = group(head, [s * 0.078, 0.075, -0.015], [0, 0, -s * 18])
-    part(ear, 'sphere', [0, 0.075, 0], [0.095, 0.17, 0.045], FUR)
-    part(ear, 'cone', [0, 0.14, 0], [0.06, 0.06, 0.035], FUR)
-    part(ear, 'sphere', [0, 0.07, 0.016], [0.06, 0.125, 0.02], EAR_PINK)
-    ears.push(ear)
+  if (Math.abs(dog.speed - speed) > 0.05) {
+    Animator.getClip(dog.model, clip).speed = speed
+    dog.speed = speed
   }
+}
 
-  // Big shiny brown eyes.
-  const eyes: Entity[] = []
-  for (const s of [-1, 1]) {
-    const eye = part(head, 'sphere', [s * 0.06, 0.02, 0.088], [EYE_SCALE_DOG.x, EYE_SCALE_DOG.y, EYE_SCALE_DOG.z], EYE)
-    part(eye, 'sphere', [0.22, 0.24, 0.4], [0.38, 0.32, 0.4], '#FFFFFF', [0, 0, 0], 1)
-    eyes.push(eye)
-  }
-  // The tongue pokes out of the smile; its size is animated (bigger when happy).
-  const tongue = part(head, 'sphere', [0, -0.07, 0.132], [0, 0, 0], '#F27C8E', [20, 0, 0])
+/**
+ * The player's own avatar, shrunk to the diorama, standing in for the carer. It copies the outfit
+ * from the player's profile (wearables, body shape, skin, hair and eye colours); an outfit the
+ * scene puts on the player isn't included. Returns false until the profile has loaded.
+ *
+ * The game moves this entity's own Transform every frame (not a parent's): Decentraland walks an
+ * avatar to wherever its Transform is set, and plays its walk while it does.
+ */
+export function dressAsPlayer(e: Entity): boolean {
+  const me = getPlayer()
+  // wait for the actual avatar: on a phone the player turns up before their body shape and
+  // wearables do, and a copy built from nothing would be invisible
+  if (!me || !me.avatar?.bodyShapeUrn || !me.wearables?.length) return false
+  AvatarShape.createOrReplace(e, {
+    id: 'carer',
+    name: '',
+    bodyShape: me.avatar?.bodyShapeUrn,
+    skinColor: me.avatar?.skinColor,
+    hairColor: me.avatar?.hairColor,
+    eyeColor: me.avatar?.eyesColor,
+    wearables: me.wearables,
+    emotes: [],
+    forceRender: []
+  })
+  Transform.getMutable(e).scale = { x: AVATAR_SCALE, y: AVATAR_SCALE, z: AVATAR_SCALE }
+  return true
+}
 
-  return { root, bob, torso, head, tail, legs, eyes, tongue, ears }
+/**
+ * Gives the little carer the player's own skin and hair colours (used on phones, where the copy of
+ * the player's avatar isn't drawn). False until the player's avatar has loaded.
+ */
+export function tintVetAsPlayer(vet: VetModel): boolean {
+  const a = getPlayer()?.avatar
+  if (!a?.skinColor || !a?.hairColor) return false
+  const hex = (c: { r: number; g: number; b: number }) =>
+    '#' + [c.r, c.g, c.b].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')
+  for (const e of vet.skin) paint(e, hex(a.skinColor))
+  for (const e of vet.hair) paint(e, hex(a.hairColor))
+  return true
+}
+
+/** A short fingerprint of the player's look (body and wearables), to notice when it changes. */
+export function playerLook(): string {
+  const me = getPlayer()
+  if (!me || !me.avatar?.bodyShapeUrn) return ''
+  return `${me.avatar.bodyShapeUrn}|${me.avatar.skinColor?.r ?? ''}|${(me.wearables ?? []).join(',')}`
+}
+
+/** Plays one of the base emotes (wave, kiss, clap, ...) on the avatar copy. */
+export function avatarEmote(e: Entity, emote: string) {
+  const a = AvatarShape.getMutableOrNull(e)
+  if (!a) return
+  a.expressionTriggerId = emote
+  a.expressionTriggerTimestamp = (a.expressionTriggerTimestamp ?? 0) + 1
 }

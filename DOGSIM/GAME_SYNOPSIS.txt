@@ -79,7 +79,8 @@ STILL TO DESIGN (open questions)
 * Real cleaning steps - "clean up" is meant to be a core job, but Wash is
   currently a single action.
 * Adopters - should they appear in person? Should they have preferences?
-* Breeds and personalities - currently there's one corgi.
+* Personalities - every pup is a random breed (31 of them) but they all
+  behave the same way for now.
 * What goes in Room 3 and Room 4.
 * Progression - upgrades, a centre rating, unlockable decor, etc.
 
@@ -104,13 +105,18 @@ mainroom.ts    windows, curtains, raised nap platform, stairs, routing
 kennels.ts     arrivals and adoptions kennels, sliding doors, mats
 bath.ts        Bathroom splash pool and props
 park.ts        the rooftop park
-characters.ts  the carer and the corgi models (the code still calls the
-               carer "vet" internally)
+characters.ts  the carer (primitives; the code still calls the carer
+               "vet" internally) and the pup (a rigged GLB with clips)
+pups.ts        the 31 breeds: sizes, how big each looks in the diorama,
+               where its food bowl goes, and random picking
 effects.ts     hearts, speech bubbles, click marker
 game.ts        movement, the pup's AI and actions, room/park travel,
                the HUD state
 ui.tsx         counters, happiness bar, pup action menu, dev menu
 assets/textures/  floor, wall, tiles, window, mat_welcome, mat_goodbye
+assets/dogs/      the 31 pups (GLB): each wears its own fitted collar and
+                  has idle, walk, run, happy, sit, bark, sleep, eat and
+                  drink clips
 
 Technical gotchas:
 * Camera FOV only applies when a camera becomes active, so each zoom
@@ -119,3 +125,15 @@ Technical gotchas:
 * Clicks use ray picking against the floor, the pup and the exits
   (worked out in maths, not engine colliders).
 * The platform stairs use corridor routing so walkers don't dither.
+* Every body clip in the pup GLBs keys every bone. Unity (which runs the
+  explorer) leaves a bone where the last clip put it if the next clip
+  doesn't mention it, so partial clips make pups walk on their back legs.
+* The 31 pups are about 12.9 MB together, inside the 15 MB a single parcel
+  allows (with the production build and the rest of the scene, about 14 MB).
+  They were shrunk with core glTF only (no Draco, no extensions): shared
+  animation timings, fewer animation keys, skin weights stored as bytes,
+  and 128 px collar textures.
+* Keep UVs (TEXCOORD_0) as floats. The explorer shows a model with
+  normalised 16-bit UVs as untextured, even though glTF allows them.
+* Pups lie down to eat and drink: a big-headed puppy can't reach a floor
+  bowl standing up without its head tucking between its paws.
