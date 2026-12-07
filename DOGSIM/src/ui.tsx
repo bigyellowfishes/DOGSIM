@@ -391,26 +391,72 @@ const panelLook = {
   borderColor: Color4.fromHexString('#FFB3C6')
 }
 
+/** How wide the desktop top bar is at full size (it shrinks to fit a narrow window). */
+const TOPBAR_W = 1010
+
+/**
+ * Desktop: the centre's stats as one bar across the top. Where you are and the star rating, the
+ * three totals, then music, the Doggidex and the language.
+ */
+const TopBar = () => {
+  const k = Math.min(1, (L.aw - 40) / TOPBAR_W)
+  const b = (n: number) => Math.round(n * k)
+  const divider = (key: string) => <UiEntity key={key} uiTransform={{ width: 2, height: b(44), margin: { left: b(14), right: b(14) } }} uiBackground={{ color: Color4.fromHexString('#FFB3C6') }} />
+  const stat = (key: string, label: string, value: number) => (
+    <UiEntity key={key} uiTransform={{ width: b(96), flexDirection: 'column', alignItems: 'center' }}>
+      <Label value={String(value)} fontSize={b(26)} color={PINK} uiTransform={{ height: b(30) }} />
+      <Label value={label} fontSize={b(14)} color={INK} uiTransform={{ height: b(18) }} />
+    </UiEntity>
+  )
+  const pill = (key: string, label: string, w: number, bg: string, ink: Color4, go: () => void) => (
+    <UiEntity
+      key={key}
+      uiTransform={{ width: b(w), height: b(38), borderRadius: b(19), margin: { left: b(4), right: b(4) }, justifyContent: 'center', alignItems: 'center' }}
+      uiBackground={{ color: Color4.fromHexString(bg) }}
+      onMouseDown={() => {
+        markUiPress()
+        go()
+      }}
+    >
+      <Label value={label} fontSize={b(16)} color={ink} />
+    </UiEntity>
+  )
+  const kennelLine =
+    kennels() < MAX_KENNELS
+      ? t(`${kennels()} kennel${kennels() > 1 ? 's' : ''} · next at ${kennels() + 1} stars`, `${kennels()} ${kennels() > 1 ? 'canis' : 'canil'} · próximo com ${kennels() + 1} estrelas`)
+      : t(`${MAX_KENNELS} kennels, all open!`, `${MAX_KENNELS} canis, todos abertos!`)
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: 14, left: 0 }, width: '100%', flexDirection: 'row', justifyContent: 'center' }}>
+      <UiEntity
+        uiTransform={{ height: b(76), flexDirection: 'row', alignItems: 'center', padding: { left: b(22), right: b(18) }, ...panelLook, borderRadius: b(38) }}
+        uiBackground={{ color: SOFT }}
+        onMouseDown={() => markUiPress()}
+      >
+        {/* where you are, and how the centre is doing */}
+        <UiEntity uiTransform={{ width: b(250), flexDirection: 'column', alignItems: 'center' }}>
+          <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Label value={hud.room} fontSize={b(20)} color={PINK} uiTransform={{ height: b(28), margin: { right: b(8) } }} />
+            <Stars rating={profile.rating} size={b(22)} />
+          </UiEntity>
+          <Label value={kennelLine} fontSize={b(13)} color={INK} uiTransform={{ height: b(18) }} />
+        </UiEntity>
+        {divider('d1')}
+        {stat('arrived', t('Arrived', 'Chegaram'), hud.arrived)}
+        {stat('adopted', t('Adopted', 'Adotados'), hud.adopted)}
+        {stat('returned', t('Came back', 'Voltaram'), hud.returned)}
+        {divider('d2')}
+        {pill('music', isMusicOn() ? t('Music: on', 'Música: ligada') : t('Music: off', 'Música: desligada'), 150, isMusicOn() ? '#FFB3C6' : '#FFFFFF', INK, toggleMusic)}
+        {pill('dex', `Doggidex ${stampedCount()}/${PUPS.length}`, 156, '#FF8FAB', Color4.White(), () => (hud.dex = !hud.dex))}
+        {divider('d3')}
+        {(['pt', 'en'] as const).map((l) => pill('lang' + l, l.toUpperCase(), 50, getLang() === l ? '#FFB3C6' : '#FFFFFF', INK, () => chooseLang(l)))}
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 const Counters = () => {
   if (hud.dex || hud.match) return null
-  if (!L.m) {
-    // desktop: the full panel on the left, halfway down (inside the area the explorer leaves free)
-    return (
-      <UiEntity
-        uiTransform={{
-          positionType: 'absolute',
-          position: { left: 24, top: '50%' },
-          margin: { top: -200 },
-          flexDirection: 'column',
-          padding: { top: 10, bottom: 10, left: 22, right: 22 },
-          ...panelLook
-        }}
-        uiBackground={{ color: SOFT }}
-      >
-        <PanelBody />
-      </UiEntity>
-    )
-  }
+  if (!L.m) return <TopBar />
   // phones: a little pill in the top corner (room and stars); tap it for the full panel. It steps
   // aside while a mini game, the Doggidex or the home cards have the screen.
   if (hud.mini || hud.dex || hud.match) return null
