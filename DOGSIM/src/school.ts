@@ -1,5 +1,5 @@
 import { onLangChange, t } from './lang'
-import { Entity, TextShape } from '@dcl/sdk/ecs'
+import { Entity, TextShape, Transform } from '@dcl/sdk/ecs'
 import { Color4 } from '@dcl/sdk/math'
 import { FLOOR_Y, ROOM_MAX, SHIFT } from './config'
 import { group, model, setRot, setScale } from './parts'
@@ -41,6 +41,11 @@ const marks: { pad: Entity; star: Entity }[] = []
  * Shows the Follow lesson's marks: the next one to walk to pulses, finished ones carry a gold
  * star, and the rest wait. next = -1 hides them all.
  */
+/** Dev/tests: how many of the Follow lesson's marks are showing. */
+export function devMarksShown() {
+  return marks.filter((m) => Transform.get(m.pad).scale.x > 0).length
+}
+
 export function showMarks(next: number, done: number, t: number) {
   marks.forEach((m, i) => {
     const on = next >= 0

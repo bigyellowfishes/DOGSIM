@@ -119,7 +119,7 @@ export const hud = {
   /** A fresh Doggidex stamp to show off for a few seconds (t counts down). */
   stamp: null as null | { id: string; breed: string; isNew: boolean; count: number; rating: number; t: number },
   /** The bath mini game's panel: a title, what to do, and progress. */
-  mini: null as null | { title: string; hint: string; done: number; total: number; buttons?: string[] },
+  mini: null as null | { title: string; hint: string; done: number; total: number; buttons?: string[]; recipe?: { name: string; done: boolean }[] },
   /** A mini game's first-person view: on, stepped out of ('off'), or none to offer. */
   fp: null as null | 'on' | 'off',
   message: 'Click to walk  ·  Click the pup for pets  ·  Drag sideways to spin  ·  Drag up/down to zoom'
@@ -1071,6 +1071,7 @@ export function devTapAt(x: number, z: number) {
 }
 
 function handleClick() {
+  escort = null
   const worldDir = devTapDir ? { x: 0, y: -1, z: 0 } : PrimaryPointerInfo.getOrNull(engine.RootEntity)?.worldRayDirection
   if (!worldDir || isTurning()) return
   // Work in the room frame, like everything else.
@@ -1200,6 +1201,77 @@ function handleClick() {
   showMarker(hit.x, hit.z)
 }
 
+// ---------------------------------------------------------------- going along with the pup
+// When you send a pup off to do something (a nap, a drink, a bath, dinner, an agility run), you go
+// with it: following a little behind, through the rooms, until it gets there. Tap anywhere to stop
+// following and go your own way.
+
+let escort: Slot | null = null
+
+/** Go along with the focused pup on its way to the job it's just been given. */
+function escortPup() {
+  if (cur.pet && dogState === 'follow') return
+  escort = cur
+}
+
+/** True while the pup is still on its way (not yet at its bed, bowl, tub, course or kitchen). */
+function onItsWay() {
+  switch (dogState) {
+    case 'bedtime':
+      return true
+    case 'drink':
+      return !atBowl
+    case 'wash':
+      return washPhase === 'walk'
+    case 'agility':
+      return agPhase === 'go'
+    case 'dinner':
+      return !atBowl
+    default:
+      return false
+  }
+}
+
+/** Every frame: walks the carer after the pup it's going along with. */
+function escortStep() {
+  if (!escort) return
+  if (!slots.includes(escort) || inPark) {
+    escort = null
+    return
+  }
+  const sl = escort
+  const p = withPup(sl, () => ({ room: dogRoom, x: dogPos.x, z: dogPos.z, going: onItsWay() }))
+  if (p.room === PARK_SPACE) {
+    escort = null
+    return
+  }
+  const here = vetSpace()
+  if (p.room !== here) {
+    // through to the pup's room, by the shorter way round
+    if (isTurning() || vetExitDir !== 0) return
+    let steps = 0
+    for (let r = here; r !== p.room && steps < 4; r = neighbour(r, 1)) steps++
+    const dir = steps <= 2 ? 1 : -1
+    const exit = dir > 0 ? EXITS.right : EXITS.left
+    vetExitDir = dir
+    vetTarget = { x: exit.x, z: exit.z }
+    return
+  }
+  if (!p.going) {
+    // it's there (and so are you): the job takes it from here
+    escort = null
+    return
+  }
+  // a little behind it, on your side
+  const dx = vetPos.x - p.x
+  const dz = vetPos.z - p.z
+  const d = Math.hypot(dx, dz)
+  if (d > 0.6) {
+    const spot = nearestFree(p.x + (dx / d) * 0.45, p.z + (dz / d) * 0.45, VET_R)
+    if (!vetTarget || Math.hypot(vetTarget.x - spot.x, vetTarget.z - spot.z) > 0.1) vetTarget = spot
+  }
+}
+
 /** Walk over to the pup and give it pets. */
 function goPet() {
   if (!dogInRoom()) {
@@ -1302,6 +1374,25 @@ const STILL_SPEED = 0.08
  * A bed on the nap platform. Your own pup has the purple one; other pups take whichever bed
  * nobody else is lying in or heading for (the purple one only if the pet isn't using it).
  */
+/** A bed for a centre pup's nap: the spare one first (your own pup's bed only if you have none). */
+function spareBed(): P {
+  const hasPet = slots.some((sl) => sl.pet)
+  const claims: P[] = []
+  for (const sl of slots) {
+    if (sl === cur) continue
+    withPup(sl, () => {
+      if (dogRoom !== ROOM_MAIN && dogState !== 'bedtime') return
+      if (sl.pet && (dogState === 'bedtime' || dogState === 'nap')) claims.push(NAP_BEDS[0])
+      else if ((dogState === 'bedtime' || goingToBed) && dogTarget) claims.push({ x: dogTarget.x, z: dogTarget.z })
+      else if (dogState === 'nap') claims.push({ x: dogPos.x, z: dogPos.z })
+    })
+  }
+  const order = hasPet ? [NAP_BEDS[1]] : [NAP_BEDS[1], NAP_BEDS[0]]
+  const open = order.find((b) => !claims.some((c) => Math.hypot(c.x - b.x, c.z - b.z) < 0.15))
+  // both taken: a snooze on the rug in front of the beds
+  return open ? { ...open } : nearestFree((NAP_BEDS[0].x + NAP_BEDS[1].x) / 2 - 0.5, (NAP_BEDS[0].z + NAP_BEDS[1].z) / 2 - 0.5, DOG_R)
+}
+
 function freeBed(isPet: boolean): P {
   if (isPet) return { ...NAP_BEDS[0] }
   const here = { x: dogPos.x, z: dogPos.z }
@@ -1315,7 +1406,7 @@ function freeBed(isPet: boolean): P {
     withPup(sl, () => {
       if (dogRoom !== ROOM_MAIN) return
       if (sl.pet && (dogState === 'bedtime' || dogState === 'nap')) claims.push(NAP_BEDS[0])
-      else if (goingToBed && dogTarget) claims.push({ x: dogTarget.x, z: dogTarget.z })
+      else if ((goingToBed || dogState === 'bedtime') && dogTarget) claims.push({ x: dogTarget.x, z: dogTarget.z })
       else if (dogState === 'nap') claims.push({ x: dogPos.x, z: dogPos.z })
     })
   }
@@ -1381,8 +1472,14 @@ export function getMatch() {
       notFor: o.notFor,
       accent: o.accent,
       portrait: o.portrait,
-      stats: o.stats
-    }))
+      stats: o.stats,
+      // what they're after and what they'd rather not have, in the pup's own trait words, marked
+      // where this pup has it
+      likes: o.likes.map((id) => ({ label: TRAITS.find((x) => x.id === id)?.label ?? id, has: traits.some((x) => x.id === id) })),
+      dislikes: o.dislikes.map((id) => ({ label: TRAITS.find((x) => x.id === id)?.label ?? id, has: traits.some((x) => x.id === id) }))
+    })),
+    /** The pup's traits, one by one. */
+    traitList: traits.map((x) => x.label)
   }
 }
 
@@ -1908,12 +2005,17 @@ export function doAction(action: DogAction) {
         hud.message = tl(`${hud.name} is off to bed. Tap ${hud.name} to wake them up.`, `${hud.name} foi para a caminha. Toque em ${hud.name} para acordar.`)
         break
       }
-      dogState = 'nap'
-      dogTimer = 8
+      // a centre pup: off to the spare bed in the main room for a nap
+      dogState = 'bedtime'
+      dogTarget = null
+      goingToBed = false
       careAfterNap = true
-      say('zzz', 2.5)
+      say(tl('Sleepy...', 'Soninho...'), 1.3)
+      if (dogRoom !== ROOM_MAIN) hud.message = tl(`${hud.name} is off to the spare bed in the Main Room.`, `${hud.name} foi para a caminha da Sala Principal.`)
       break
   }
+  // whatever you set the pup off to do, you go along with it
+  escortPup()
 }
 
 function buildProps() {
@@ -2431,10 +2533,12 @@ function startDinner() {
 function cookPanel(hint: string) {
   hud.mini = {
     title: tl(`${hud.name}'s dinner`, `Jantar de ${hud.name}`),
-    hint,
+    // the recipe has its own line (each food turns green once it's in the pot), so it isn't repeated
+    hint: hint === recipeHint() ? '' : hint,
     done: cookGot.length + cookStirs,
     total: recipe.length + STIRS,
-    buttons: cookPhase === 'cook' ? cookOffer : undefined
+    buttons: cookPhase === 'cook' ? cookOffer : undefined,
+    recipe: cookPhase === 'serve' ? undefined : recipe.map((r) => ({ name: foodName(r), done: cookGot.includes(r) }))
   }
 }
 
@@ -3320,6 +3424,12 @@ function dogSystem(dt: number) {
     if (hud.stamp.t <= 0) hud.stamp = null
   }
   for (const sl of slots.slice()) withPup(sl, () => stepPup(dt))
+  // The Follow lesson's marks, for whichever pup is having that lesson (once, not per pup, or the
+  // pups after it would hide them again)
+  const trainee = slots.find((sl) => stateOf(sl) === 'learn' && withPup(sl, () => lessonPhase === 'follow'))
+  const marksDone = trainee ? withPup(trainee, () => lessonDone) : 0
+  showMarks(trainee ? marksDone : -1, marksDone, time)
+  escortStep()
   // nobody mid-bath (or you've left the bathroom): put the tools away
   const handsOn = slots.some((sl) => stateOf(sl) === 'wash' && withPup(sl, () => (washPhase === 'scrub' || washPhase === 'rinse' || washPhase === 'dry') && dogRoom === vetSpace()))
   if (!handsOn) {
@@ -3368,8 +3478,6 @@ function stepPup(dt: number) {
     dogState = 'follow'
     dogTarget = null
   }
-  // The Follow lesson's marks.
-  showMarks(dogState === 'learn' && lessonPhase === 'follow' ? lessonDone : -1, lessonDone, time)
   const pawFrom = { x: dogPos.x, z: dogPos.z }
 
   switch (dogState) {
@@ -3479,7 +3587,9 @@ function stepPup(dt: number) {
     case 'bedtime': {
       // Back to the main room (through doors, or down from the park), then into bed.
       if (!dogGoThroughDoor(ROOM_MAIN, dt)) break
-      const to = freeBed(true)
+      // your pup has its own bed; a centre pup picks the spare one (once, so it doesn't dither)
+      if (!cur.pet && !dogTarget) dogTarget = spareBed()
+      const to = cur.pet ? freeBed(true) : dogTarget!
       const moved = stepTowards(dogPos, to, DOG_SPEED * dt, DOG_R, true)
       dogSpeed = DOG_SPEED
       if (moved > 0) {
@@ -3488,7 +3598,9 @@ function stepPup(dt: number) {
       }
       if (arrivedOrStuck(to, moved, dt)) {
         dogState = 'nap'
-        dogTimer = BEDTIME
+        // your pup sleeps until you wake it; a centre pup has a good nap and wakes up refreshed
+        dogTimer = cur.pet ? BEDTIME : 8
+        dogTarget = null
         dogYaw = yawTo(-1, -1) // curled up facing out into the room
         say('zzz', 2.5)
       }

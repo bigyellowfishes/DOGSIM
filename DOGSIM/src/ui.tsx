@@ -8,7 +8,7 @@ import { engine, UiCanvasInformation } from '@dcl/sdk/ecs'
 import { isMobile } from '@dcl/sdk/platform'
 import { onPhone, platformName } from './phone'
 import ReactEcs, { Label, ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
-import { getZoom, setZoom, worldToScreen } from './camera'
+import { getZoom, isFirstPerson, setZoom, worldToScreen } from './camera'
 import { MAX_HAPPY } from './config'
 import {
   DOG_ACTIONS,
@@ -512,6 +512,29 @@ function panelW(m: { buttons?: string[] }) {
   return Math.min(L.aw - 24, Math.max(f(460), n > 3 ? n * f(112) + 40 : 0))
 }
 
+const GREEN = Color4.fromHexString('#2FA84F')
+
+/** "Favourite: Kibble, Rice and Chicken", each food turning green (with a tick) once it's in the pot. */
+const RecipeLine = (props: { items: { name: string; done: boolean }[] }) => {
+  const n = props.items.length
+  const parts: { text: string; color: Color4; key: string; tick?: boolean }[] = [{ text: t('Favourite:', 'Favorito:'), color: INK, key: 'fav' }]
+  props.items.forEach((it, i) => {
+    parts.push({ text: it.name, color: it.done ? GREEN : PINK, key: 'f' + i, tick: it.done })
+    if (i < n - 2) parts.push({ text: ',', color: PINK, key: 'c' + i })
+    else if (i === n - 2) parts.push({ text: t('and', 'e'), color: PINK, key: 'a' + i })
+  })
+  return (
+    <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', margin: { top: 2 } }}>
+      {parts.map((p) => (
+        <UiEntity key={p.key} uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { left: p.text === ',' ? 0 : 4 } }}>
+          {p.tick ? <UiEntity uiTransform={{ width: f(16), height: f(16), margin: { right: 2 } }} uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/ui/tick.png' } }} /> : null}
+          <Label value={p.text} fontSize={f(18)} color={p.color} uiTransform={{ height: f(26) }} />
+        </UiEntity>
+      ))}
+    </UiEntity>
+  )
+}
+
 /** The mini games (bath, lessons, cooking): what step you're on, what to tap, and progress bubbles. */
 const MiniPanel = () => {
   const m = hud.mini
@@ -549,6 +572,7 @@ const MiniPanel = () => {
         </UiEntity>
       ) : null}
       {m.hint ? <Label value={m.hint} fontSize={f(18)} color={PINK} textWrap="wrap" uiTransform={{ width: panelW(m) - 40, minHeight: f(26) }} /> : null}
+      {m.recipe ? <RecipeLine items={m.recipe} /> : null}
       {m.total ? (
         <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 6 } }}>
           {dots.map((on, i) => (
@@ -823,16 +847,54 @@ const StatBar = (props: { key: string; label: string; value: number; accent: Col
 
 type CardOwner = ReturnType<typeof getMatch>['owners'][number]
 
+/**
+ * One trait on an owner's card. Wanted and the pup has it: green with a tick. Not wanted and the
+ * pup has it: red with a cross. Otherwise quiet, so what matters for this pup stands out.
+ */
+const TraitChip = (props: { key: string; label: string; has: boolean; bad: boolean; w: number }) => {
+  const look = props.has
+    ? props.bad
+      ? { bg: '#FFE1E4', border: '#E25562', ink: '#C23B4A', icon: 'assets/ui/cross.png' }
+      : { bg: '#DDF5E3', border: '#2FA84F', ink: '#23863E', icon: 'assets/ui/tick.png' }
+    : { bg: '#FFFFFF', border: '#E9DCE6', ink: '#9A879A', icon: '' }
+  return (
+    <UiEntity
+      key={props.key}
+      uiTransform={{ width: props.w, height: q(28), margin: q(3), borderRadius: q(14), borderWidth: 2, borderColor: Color4.fromHexString(look.border), flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}
+      uiBackground={{ color: Color4.fromHexString(look.bg) }}
+    >
+      {look.icon ? <UiEntity uiTransform={{ width: q(16), height: q(16), margin: { right: q(4) } }} uiBackground={{ textureMode: 'stretch', texture: { src: look.icon } }} /> : null}
+      <Label value={props.label} fontSize={q(14)} color={Color4.fromHexString(look.ink)} uiTransform={{ height: q(22) }} />
+    </UiEntity>
+  )
+}
+
+/** A heading and its chips, two to a row (rows built by hand: wrapping to a width isn't reliable). */
+const ChipGroup = (props: { key: string; title: string; items: { label: string; has: boolean }[]; bad: boolean }) => {
+  const rows: { label: string; has: boolean }[][] = []
+  for (let i = 0; i < props.items.length; i += 2) rows.push(props.items.slice(i, i + 2))
+  return (
+    <UiEntity key={props.key} uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', margin: { top: q(4) } }}>
+      <Label value={props.title} fontSize={q(13)} color={props.bad ? Color4.fromHexString('#C23B4A') : Color4.fromHexString('#23863E')} uiTransform={{ height: q(18) }} />
+      {rows.map((r, k) => (
+        <UiEntity key={'r' + k} uiTransform={{ flexDirection: 'row', justifyContent: 'center' }}>
+          {r.map((it, j) => (
+            <TraitChip key={'c' + j} label={it.label} has={it.has} bad={props.bad} w={q(146)} />
+          ))}
+        </UiEntity>
+      ))}
+    </UiEntity>
+  )
+}
+
 /** One would-be owner on the Match panel, drawn as a little trading card. */
 const OwnerCard = (props: { i: number; key: string; o: CardOwner }) => {
   const o = props.o
   const accent = Color4.fromHexString(o.accent)
-  const left = o.stats.slice(0, 3)
-  const right = o.stats.slice(3)
   return (
     <UiEntity
       key={props.key}
-      uiTransform={{ width: q(344), height: q(372), margin: { left: q(10), right: q(10) }, flexDirection: 'column', alignItems: 'center', padding: q(10), borderRadius: q(24), borderWidth: 4, borderColor: accent }}
+      uiTransform={{ width: q(344), height: q(400), margin: { left: q(10), right: q(10) }, flexDirection: 'column', alignItems: 'center', padding: q(10), borderRadius: q(24), borderWidth: 4, borderColor: accent }}
       uiBackground={{ color: Color4.White() }}
     >
       {/* portrait and who they are */}
@@ -854,26 +916,21 @@ const OwnerCard = (props: { i: number; key: string; o: CardOwner }) => {
           <Label value={o.home} fontSize={q(14)} color={PINK} textAlign="top-left" textWrap="wrap" uiTransform={{ width: q(160), height: q(66), margin: { top: q(6) } }} />
         </UiEntity>
       </UiEntity>
-      {/* the stat bars, a hint at what home is like */}
-      <UiEntity uiTransform={{ width: '100%', height: q(66), flexDirection: 'row', justifyContent: 'space-between', margin: { top: q(8) } }}>
-        <UiEntity uiTransform={{ flexDirection: 'column' }}>
-          {left.map((st, k) => <StatBar key={'l' + k} label={st.label} value={st.value} accent={accent} />)}
-        </UiEntity>
-        <UiEntity uiTransform={{ flexDirection: 'column' }}>
-          {right.map((st, k) => <StatBar key={'r' + k} label={st.label} value={st.value} accent={accent} />)}
-        </UiEntity>
+      <Label value={`"${o.wish}"`} fontSize={q(15)} color={INK} textWrap="wrap" uiTransform={{ width: q(316), height: q(40), margin: { top: q(4) } }} />
+      {/* what they're looking for in a pup, and what they'd rather not have */}
+      <UiEntity uiTransform={{ width: '100%', height: q(150), flexDirection: 'column', alignItems: 'center' }}>
+        <ChipGroup key="likes" title={t('Looking for', 'Procura')} items={o.likes} bad={false} />
+        <ChipGroup key="dislikes" title={t('Not for them', 'Não combina')} items={o.dislikes} bad={true} />
       </UiEntity>
-      <Label value={`"${o.wish}"`} fontSize={q(16)} color={INK} textWrap="wrap" uiTransform={{ width: q(316), height: q(48), margin: { top: q(6) } }} />
-      <Label value={t(`Not for: ${o.notFor}`, `Não combina: ${o.notFor}`)} fontSize={q(13)} color={Color4.fromHexString('#9A879A')} textWrap="wrap" uiTransform={{ width: q(316), height: q(34) }} />
       <UiEntity
-        uiTransform={{ width: q(220), height: q(40), borderRadius: q(20), justifyContent: 'center', alignItems: 'center', margin: { top: q(4) } }}
+        uiTransform={{ width: q(290), height: q(40), borderRadius: q(20), justifyContent: 'center', alignItems: 'center', margin: { top: q(4) } }}
         uiBackground={{ color: accent }}
         onMouseDown={() => {
           markUiPress()
           chooseOwner(props.i)
         }}
       >
-        <Label value={t(`Choose ${o.name}`, `Escolher ${o.name}`)} fontSize={q(19)} color={INK} />
+        <Label value={t(`Choose ${o.name}`, `Escolher ${o.name}`)} fontSize={q(o.name.length > 10 ? 16 : 19)} color={INK} />
       </UiEntity>
     </UiEntity>
   )
@@ -883,7 +940,7 @@ const OwnerCard = (props: { i: number; key: string; o: CardOwner }) => {
 /** Your own card: your avatar, and the choice to keep the pup yourself. */
 const YouCard = (props: { pup: string; userId: string }) => (
   <UiEntity
-    uiTransform={{ width: q(230), height: q(372), margin: { left: q(10), right: q(10) }, flexDirection: 'column', alignItems: 'center', padding: q(10), borderRadius: q(24), borderWidth: 4, borderColor: Color4.fromHexString('#FFD166') }}
+    uiTransform={{ width: q(230), height: q(400), margin: { left: q(10), right: q(10) }, flexDirection: 'column', alignItems: 'center', padding: q(10), borderRadius: q(24), borderWidth: 4, borderColor: Color4.fromHexString('#FFD166') }}
     uiBackground={{ color: Color4.fromHexString('#FFFBEF') }}
   >
     <UiEntity uiTransform={{ width: q(170), height: q(170), borderRadius: q(16) }} uiBackground={{ color: Color4.fromHexString('#FFF1C9') }}>
@@ -909,7 +966,7 @@ const YouCard = (props: { pup: string; userId: string }) => (
 const MatchPanel = () => {
   const m = getMatch()
   // the cards keep their layout and scale together to fit the free area (a touch bigger on phones)
-  mq = Math.max(0.5, Math.min(L.m ? 1.1 : 1, (L.aw - 24) / (m.keep.can ? 1390 : 1140), (L.ah - 30) / 530))
+  mq = Math.max(0.5, Math.min(L.m ? 1.1 : 1, (L.aw - 24) / (m.keep.can ? 1390 : 1140), (L.ah - 30) / 580))
   return (
     <UiEntity
       uiTransform={{
@@ -927,7 +984,14 @@ const MatchPanel = () => {
       uiBackground={{ color: SOFT }}
     >
       <Label value={t(`Who should take ${m.pup} home?`, `Quem vai levar ${m.pup} para casa?`)} fontSize={q(28)} color={INK} uiTransform={{ height: q(36) }} />
-      <Label value={t(`${m.pup} the ${m.breed}   ·   ${m.traits}`, `${m.pup}, ${m.breed}   ·   ${m.traits}`)} fontSize={q(20)} color={PINK} uiTransform={{ height: q(28), margin: { bottom: q(6) } }} />
+      <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { bottom: q(6) } }}>
+        <Label value={t(`${m.pup} the ${m.breed} is`, `${m.pup}, ${m.breed}:`)} fontSize={q(20)} color={PINK} uiTransform={{ height: q(30), margin: { right: q(6) } }} />
+        {m.traitList.map((x, k) => (
+          <UiEntity key={'t' + k} uiTransform={{ height: q(30), padding: { left: q(12), right: q(12) }, margin: { left: q(3), right: q(3) }, borderRadius: q(15), justifyContent: 'center', alignItems: 'center' }} uiBackground={{ color: Color4.fromHexString('#FFB3C6') }}>
+            <Label value={x} fontSize={q(17)} color={INK} uiTransform={{ height: q(24) }} />
+          </UiEntity>
+        ))}
+      </UiEntity>
       <UiEntity uiTransform={{ flexDirection: 'row' }}>
         {m.owners.map((o, i) => (
           <OwnerCard key={'o' + i} i={i} o={o} />
@@ -948,9 +1012,13 @@ const MatchPanel = () => {
   )
 }
 
+/** In a mini game (bath, lesson, cooking): only its own panel shows, the rest of the HUD steps aside. */
+const inMiniGame = () => !!hud.mini || isFirstPerson()
+
 /** The HUD, inside the part of the screen the explorer's own UI leaves free. */
 export const uiMenu = () => {
   measure()
+  const mini = inMiniGame()
   return (
     <UiEntity
       uiTransform={{
@@ -962,15 +1030,15 @@ export const uiMenu = () => {
         padding: { bottom: L.m ? 14 : 40 }
       }}
     >
-      <Counters />
-      {hud.selected && !hud.match && !hud.dex && !(L.m && hud.mini) ? <Happiness /> : null}
+      {mini ? null : <Counters />}
+      {hud.selected && !hud.match && !hud.dex && !mini ? <Happiness /> : null}
       {hud.match ? <MatchPanel /> : null}
       <MiniPanel />
-      <ZoomWheel />
+      {mini ? null : <ZoomWheel />}
       <StampToast />
-      <PlayAsk />
+      {mini ? null : <PlayAsk />}
       {hud.dex ? <DexBook /> : null}
-      {L.m || hud.match || hud.dex ? null : <DevMenu />}
+      {L.m || hud.match || hud.dex || mini ? null : <DevMenu />}
     </UiEntity>
   )
 }
@@ -980,7 +1048,7 @@ export const uiOverlay = () => {
   measure()
   return (
     <UiEntity uiTransform={{ width: '100%', height: '100%' }}>
-      {hud.menu && isDogShown() && !hud.dex && !hud.match ? <ActionMenu /> : null}
+      {hud.menu && isDogShown() && !hud.dex && !hud.match && !inMiniGame() ? <ActionMenu /> : null}
     </UiEntity>
   )
 }

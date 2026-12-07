@@ -32,6 +32,8 @@ export type Profile = {
   friends?: string[]
   /** The pups staying at the centre when you left. */
   pups?: SavedPup[]
+  /** Background music on (true, the default) or switched off. */
+  music?: boolean
   /** Language: 'pt' (Português) or 'en' (English). */
   lang?: 'pt' | 'en'
 }
@@ -120,6 +122,7 @@ export function setupSaveClient() {
       profile.pet = profile.pet ?? saved.pet
       profile.wish = profile.wish ?? saved.wish
       profile.lang = profile.lang ?? saved.lang
+      profile.music = profile.music ?? saved.music
       profile.pups = profile.pups ?? saved.pups ?? []
       profile.friends = Array.from(new Set([...(saved.friends ?? []), ...(profile.friends ?? [])]))
       early = { rating: 0, homed: 0, returned: 0 }
