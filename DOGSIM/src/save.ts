@@ -4,7 +4,8 @@ import { Storage } from '@dcl/sdk/server'
 import { PUPS } from './pups'
 
 // Each player's progress, saved in Decentraland's World storage against their wallet so it lasts
-// between visits: the Doggidex, the centre's star rating, your own pet, and its daily wish.
+// between visits: the Doggidex, the centre's star rating, your own pet and its daily wish, and the
+// pups staying at the centre.
 //
 // Only the scene's server can read and write storage. On arrival the game asks the server for your
 // profile; whenever it changes, the game sends the whole profile back to be stored. Anything that
@@ -12,6 +13,8 @@ import { PUPS } from './pups'
 
 export type Pet = { breed: string; name: string; traits: string[] }
 export type Wish = { day: string; need: string; done: boolean }
+/** A pup staying at the centre, so the same pups are there when you come back. */
+export type SavedPup = { breed: string; name: string; traits: string[]; needs: string[]; happy: number; tried?: string[] }
 
 export type Profile = {
   v: 1
@@ -27,6 +30,8 @@ export type Profile = {
   wish: Wish | null
   /** Park friends your pups have made (other pups' names). */
   friends?: string[]
+  /** The pups staying at the centre when you left. */
+  pups?: SavedPup[]
   /** Language: 'pt' (Português) or 'en' (English). */
   lang?: 'pt' | 'en'
 }
@@ -115,6 +120,7 @@ export function setupSaveClient() {
       profile.pet = profile.pet ?? saved.pet
       profile.wish = profile.wish ?? saved.wish
       profile.lang = profile.lang ?? saved.lang
+      profile.pups = profile.pups ?? saved.pups ?? []
       profile.friends = Array.from(new Set([...(saved.friends ?? []), ...(profile.friends ?? [])]))
       early = { rating: 0, homed: 0, returned: 0 }
       loaded = true

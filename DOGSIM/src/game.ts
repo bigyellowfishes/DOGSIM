@@ -31,7 +31,7 @@ import { avatarEmote, buildDog, buildVet, dressAsPlayer, DogModel, playerLook, t
 import { bowlDistance, Pup, PUPS, randomPup, shownHeight } from './pups'
 import { getPlayer } from '@dcl/sdk/players'
 import { bi, Bi, Lang, setLang, t as tl, tr } from './lang'
-import { book, changeRating, countHomed, countReturned, markDirty, onProfileLoaded, Pet, profile, saveSystem, stampBreed } from './save'
+import { book, changeRating, countHomed, countReturned, isProfileLoaded, markDirty, onProfileLoaded, Pet, profile, saveSystem, SavedPup, stampBreed } from './save'
 import { addStar, FOLLOW_MARKS, LESSON_SPOT, showMarks, TEACHER_SPOT } from './school'
 import { COURSE_LENGTH, COURSE_START, courseAt, courseHeight, setRunTimes } from './agility'
 import { fit, Owner, pickOwners } from './owners'
@@ -980,6 +980,7 @@ export function setupGame() {
     if (profile.lang) setLang(profile.lang)
     kennelsShown = kennels()
     if (profile.pet && !slots.some((sl) => sl.pet)) spawnPet(profile.pet)
+    restorePups(profile.pups ?? [])
   })
   buildProps()
   buildPawPrints()
@@ -988,6 +989,7 @@ export function setupGame() {
   engine.addSystem(dogSystem)
   engine.addSystem(firstPersonSystem)
   engine.addSystem(saveSystem)
+  engine.addSystem(rememberPupsSystem)
 }
 
 // ---------------------------------------------------------------- input
@@ -1523,6 +1525,96 @@ function spawnPet(pet: Pet) {
     hud.message = tl(`${pet.name} is happy to see you!`, `${pet.name} está feliz em te ver!`)
     applyWish()
   })
+}
+
+// ---------------------------------------------------------------- the same pups next visit
+// The pups staying at the centre are saved with your profile (who they are, what they still need,
+// how happy they are). Come back and they're waiting for you in the Main Room.
+
+let pupsRestored = false
+/** How long arrivals wait for your save before carrying on without it (seconds since start). */
+const ARRIVALS_WAIT = 4
+/** Where returning pups wait in the Main Room (spread out by kennel). */
+const HOME_SPOTS = [
+  { x: 8.6, z: 7.0 },
+  { x: 9.3, z: 7.15 },
+  { x: 9.8, z: 7.6 },
+  { x: 8.2, z: 6.75 },
+  { x: 9.0, z: 6.75 }
+]
+
+/** Puts the saved pups back: in the kennels' slots, standing in the Main Room. */
+function restorePups(saved: SavedPup[]) {
+  pupsRestored = true
+  const centre = slots.filter((sl) => !sl.pet)
+  const used = new Set<Slot>()
+  saved.forEach((sp, i) => {
+    const pup = PUPS.find((p) => p.id === sp.breed)
+    if (!pup) return
+    // only pups still waiting behind the door can be swapped for a saved one
+    let sl = centre.find((x) => stateOf(x) === 'away' && !used.has(x))
+    if (!sl) sl = addSlot()
+    withPup(sl, () => {
+      setPupBreed(dog, pup)
+      hud.breed = dog.pup.name
+      hud.name = sp.name
+      traits = TRAITS.filter((t) => sp.traits.includes(t.id))
+      openNeeds = TRAITS.filter((t) => sp.needs.includes(t.id))
+      triedHomes = sp.tried ?? []
+      hud.traits = traits.map((t) => t.label).join('  ·  ')
+      hud.happy = Math.max(1, Math.min(MAX_HAPPY, sp.happy))
+      spots.forEach((p) => (p.state = 'clean'))
+      const at = HOME_SPOTS[i % HOME_SPOTS.length]
+      dogRoom = ROOM_MAIN
+      dogPos = { x: at.x, z: at.z }
+      dogY = groundIn(dogRoom, dogPos.x, dogPos.z)
+      dogYaw = yawTo(vetPos.x - dogPos.x, vetPos.z - dogPos.z)
+      dogState = 'idle'
+      dogTimer = 1 + i
+      doorPhase = 'door'
+    })
+    used.add(sl)
+  })
+  if (saved.length) hud.message = saved.length === 1 ? tl(`${saved[0].name} is still here, waiting for you!`, `${saved[0].name} ainda está aqui esperando você!`) : tl('Your pups are still here, waiting for you!', 'Seus filhotes ainda estão aqui esperando você!')
+}
+
+/** The centre's pups as they are now, for the save. */
+function pupsNow(): SavedPup[] {
+  const out: SavedPup[] = []
+  for (const sl of slots) {
+    if (sl.pet) continue
+    withPup(sl, () => {
+      // through the arrivals door and not on the way to a new home
+      if (dogState === 'away' || dogState === 'leave' || !dog.pup) return
+      out.push({ breed: dog.pup.id, name: hud.name, traits: traits.map((t) => t.id), needs: openNeeds.map((t) => t.id), happy: hud.happy, tried: triedHomes.length ? triedHomes.slice() : undefined })
+    })
+  }
+  return out
+}
+
+let rememberTimer = 0
+let rememberedJson = ''
+/** Every couple of seconds, saves the centre's pups if anything about them changed. */
+function rememberPupsSystem(dt: number) {
+  if (!pupsRestored || !isProfileLoaded()) return
+  rememberTimer -= dt
+  if (rememberTimer > 0) return
+  rememberTimer = 2
+  const now = pupsNow()
+  const json = JSON.stringify(now)
+  if (json === rememberedJson) return
+  rememberedJson = json
+  profile.pups = now
+  markDirty()
+}
+
+/** Dev/tests: what would be saved about the centre's pups, and putting saved pups back. */
+export function devSavedPups() {
+  return pupsNow()
+}
+export function devRestorePups(saved: SavedPup[]) {
+  pupsRestored = false
+  restorePups(saved)
 }
 
 /** The pup (and its new owner) have gone through the adoptions door. */
@@ -3736,7 +3828,9 @@ function stepPup(dt: number) {
       break
     }
     case 'away':
-      // Waiting behind the arrivals door. After a moment the door slides open.
+      // Waiting behind the arrivals door. After a moment the door slides open. (Not before your save
+      // has arrived, though: the pups you left here come back first.)
+      if (!pupsRestored && time < ARRIVALS_WAIT) break
       dogTimer -= dt
       // one pup through the arrivals door at a time
       if (dogTimer <= 0 && otherPups().some((o) => o.s.dogState === 'arrive')) dogTimer = 0.5
