@@ -94,7 +94,7 @@ function menuSize() {
   const w = cols * bw + (cols + 1) * gap + 16
   // the body, plus the little thought-bubble dots underneath (its bottom sits on the pup's head)
   const body = rows * (bh + gap) + f(24) + 28
-  return { cols, bw, bh, gap, w, body, h: body + 40 }
+  return { cols, rows, bw, bh, gap, w, body, h: body + 40 }
 }
 
 const PINK = Color4.fromHexString('#FF5C8A')
@@ -249,11 +249,13 @@ const ActionMenu = () => {
         uiBackground={{ color: Color4.fromHexString('#FFE3ECF2') }}
       >
         <Label value={t('What shall we do?', 'O que vamos fazer?')} fontSize={f(17)} color={PINK} uiTransform={{ height: f(24) }} />
-        <UiEntity uiTransform={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', width: ms.w - 16 }}>
-          {DOG_ACTIONS.map((action) => (
-            <ActionButton key={'a' + action} action={action} needed={needed.includes(action)} />
-          ))}
-        </UiEntity>
+        {Array.from({ length: ms.rows }, (_, r) => (
+          <UiEntity key={'r' + r} uiTransform={{ flexDirection: 'row', justifyContent: 'center' }}>
+            {DOG_ACTIONS.slice(r * ms.cols, (r + 1) * ms.cols).map((action) => (
+              <ActionButton key={'a' + action} action={action} needed={needed.includes(action)} />
+            ))}
+          </UiEntity>
+        ))}
       </UiEntity>
       {/* Thought-bubble dots leading down to the pup. */}
       <UiEntity
@@ -390,6 +392,7 @@ const panelLook = {
 }
 
 const Counters = () => {
+  if (hud.dex || hud.match) return null
   if (!L.m) {
     // desktop: the full panel on the left, halfway down (inside the area the explorer leaves free)
     return (
@@ -512,7 +515,7 @@ function panelW(m: { buttons?: string[] }) {
 /** The mini games (bath, lessons, cooking): what step you're on, what to tap, and progress bubbles. */
 const MiniPanel = () => {
   const m = hud.mini
-  if (!m) return null
+  if (!m || hud.dex) return null
   const many = (m.buttons?.length ?? 0) > 3
   const dots = Array.from({ length: m.total }, (_, i) => i < m.done)
   return (
@@ -581,13 +584,14 @@ const MiniPanel = () => {
 /** The Doggidex: a two-page book of every breed. Stamped breeds show in colour with a count. */
 /** The book's layout: cards per row and per page, and how big they are (c). */
 function dexLayout() {
-  const cols = 6
+  // six across on a wide screen, five or four on a squarer one; as big as fits, up to 1.15x on phones
   const rows = L.m ? 2 : 3
-  // as big as fits the free area, up to 1.15x on phones
   const wantC = L.m ? 1.15 : 1
-  const fitW = (L.aw - 80) / (cols * 164)
-  const fitH = (L.ah - 200) / (rows * 194)
-  const c = Math.max(0.6, Math.min(wantC, fitW, fitH))
+  const fitH = (L.ah - f(56) - f(44) - 150) / (rows * 196)
+  let cols = 6
+  while (cols > 4 && (L.aw - 120) / (cols * 166) < Math.min(wantC, fitH) * 0.92) cols--
+  const fitW = (L.aw - 120) / (cols * 166)
+  const c = Math.max(0.55, Math.min(wantC, fitW, fitH))
   return { cols, rows, per: cols * rows, c }
 }
 const DexCard = (props: { key: string; n: number; id: string; name: string; c: number }) => {
@@ -624,11 +628,12 @@ const DexBook = () => {
   const pages = Math.ceil(PUPS.length / dl.per)
   const page = Math.min(hud.dexPage, pages - 1)
   const items = PUPS.slice(page * dl.per, (page + 1) * dl.per)
-  const gridW = dl.cols * (Math.round(154 * dl.c) + 10)
-  const bookW = gridW + 48
+  // card sizes plus margins, with a little slack all round so rounding never pushes a card over
+  const gridW = dl.cols * (Math.round(154 * dl.c) + 10) + 8
+  const bookW = gridW + 64
   const headH = f(56)
   const navH = f(44)
-  const bookH = headH + dl.rows * (Math.round(184 * dl.c) + 10) + navH + 64
+  const bookH = headH + dl.rows * (Math.round(184 * dl.c) + 10) + navH + 80
   const navBtn = (label: string, key: string, on: boolean, go: () => void) => (
     <UiEntity
       key={key}
@@ -676,9 +681,13 @@ const DexBook = () => {
           <Label value={t('Close', 'Fechar')} fontSize={f(18)} color={INK} />
         </UiEntity>
       </UiEntity>
-      <UiEntity uiTransform={{ width: gridW, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-start', margin: { top: 8 } }}>
-        {items.map((p, k) => (
-          <DexCard key={'c' + p.id} n={page * dl.per + k + 1} id={p.id} name={p.name} c={dl.c} />
+      <UiEntity uiTransform={{ width: gridW, flexDirection: 'column', alignItems: 'flex-start', margin: { top: 8 } }}>
+        {Array.from({ length: dl.rows }, (_, r) => (
+          <UiEntity key={'r' + r} uiTransform={{ flexDirection: 'row' }}>
+            {items.slice(r * dl.cols, (r + 1) * dl.cols).map((p, k) => (
+              <DexCard key={'c' + p.id} n={page * dl.per + r * dl.cols + k + 1} id={p.id} name={p.name} c={dl.c} />
+            ))}
+          </UiEntity>
         ))}
       </UiEntity>
       <UiEntity uiTransform={{ positionType: 'absolute', position: { bottom: 14 }, flexDirection: 'row', alignItems: 'center' }}>
@@ -954,7 +963,7 @@ export const uiMenu = () => {
       }}
     >
       <Counters />
-      {hud.selected && !hud.match && !(L.m && (hud.mini || hud.dex)) ? <Happiness /> : null}
+      {hud.selected && !hud.match && !hud.dex && !(L.m && hud.mini) ? <Happiness /> : null}
       {hud.match ? <MatchPanel /> : null}
       <MiniPanel />
       <ZoomWheel />

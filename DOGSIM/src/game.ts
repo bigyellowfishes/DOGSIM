@@ -1057,11 +1057,22 @@ function inputSystemUpdate(dt: number) {
   if (inputSystem.isTriggered(InputAction.IA_SECONDARY, PointerEventType.PET_DOWN)) rotateView(-ROTATE_STEP)
 }
 
+let devTapDir: P3 | null = null
+/** Dev/tests: a tap on the floor at (x, z) in the current room's frame, through the real tap code. */
+export function devTapAt(x: number, z: number) {
+  const cam = getCameraPosition()
+  const v = { x: x - cam.x, y: FLOOR_Y - cam.y, z: z - cam.z }
+  const L = Math.hypot(v.x, v.y, v.z)
+  devTapDir = { x: v.x / L, y: v.y / L, z: v.z / L }
+  handleClick()
+  devTapDir = null
+}
+
 function handleClick() {
-  const worldDir = PrimaryPointerInfo.getOrNull(engine.RootEntity)?.worldRayDirection
+  const worldDir = devTapDir ? { x: 0, y: -1, z: 0 } : PrimaryPointerInfo.getOrNull(engine.RootEntity)?.worldRayDirection
   if (!worldDir || isTurning()) return
   // Work in the room frame, like everything else.
-  const dir = worldDirToRoomFrame(worldDir)
+  const dir = devTapDir ?? worldDirToRoomFrame(worldDir)
   const cam = getCameraPosition()
 
   // Up in the park, Caramelo and other players' pups take taps first.
@@ -1140,7 +1151,7 @@ function handleClick() {
   // in first person you're busy at the mini game: no walking off with a stray tap
   if (isFirstPerson()) return
   // nor while holding a treat out for the Sit lesson (a tap there gives the treat)
-  if (treatAt) return
+  if (treatAt && time - lureSeen < 0.25) return
 
   if (inPark) {
     // Up in the park: just walk to where the ray meets the lawn.
@@ -1787,6 +1798,7 @@ export function doAction(action: DogAction) {
           `Carry ${hud.name} to Puppy School for a lesson. Tap ${hud.name} to put them down.`,
           `Leve ${hud.name} no colo até a Escolinha para uma aula. Toque em ${hud.name} para colocar no chão.`
         )
+        if (otherPups().some((sl) => stateOf(sl) === 'follow')) hud.message += tl(' The others will wait in the Main Room.', ' Os outros vão esperar na Sala Principal.')
       }
       break
     case 'Agility':
@@ -2116,6 +2128,35 @@ function pickWanderTarget(): P {
 }
 
 /** One step of trotting along behind the carer (or waiting, facing them, when close). */
+/** Another pup is in Puppy School for a lesson, or being carried there. */
+function otherInLesson() {
+  return slots.some((sl) => sl !== cur && (stateOf(sl) === 'learn' || stateOf(sl) === 'carried'))
+}
+
+/** Waiting spots in the Main Room, out of the kitchen and clear of the beds: fanned by slot. */
+const WAIT_SPOTS = [
+  { x: 8.95, z: 7.05 },
+  { x: 9.45, z: 7.2 },
+  { x: 8.6, z: 6.85 },
+  { x: 9.85, z: 7.45 },
+  { x: 8.25, z: 6.8 }
+]
+
+/** Trot to a waiting spot in the Main Room and sit there looking towards Puppy School. */
+function waitInMainRoom(dt: number) {
+  const to = WAIT_SPOTS[slotIndex() % WAIT_SPOTS.length]
+  if (Math.hypot(to.x - dogPos.x, to.z - dogPos.z) > 0.06) {
+    const moved = stepTowards(dogPos, to, DOG_SPEED * dt, DOG_R, true)
+    dogSpeed = DOG_SPEED
+    if (moved > 0) {
+      dogMoving = true
+      dogYaw = turnTowards(dogYaw, yawTo(to.x - dogPos.x, to.z - dogPos.z), dt * 8)
+      return
+    }
+  }
+  dogYaw = turnTowards(dogYaw, yawTo(vetPos.x - dogPos.x, vetPos.z - dogPos.z) + Math.sin(time * 0.7 + slotIndex()) * 25, dt * 3)
+}
+
 function followStep(dt: number) {
   // several followers fan out behind you instead of piling up
   const k = slotIndex()
@@ -2157,6 +2198,9 @@ function startSitLesson() {
 }
 
 function startFollowLesson() {
+  // the treat goes back in your pocket
+  treatAt = null
+  showTreat(null)
   lessonPhase = 'follow'
   lessonDone = 0
   followStuck = false
@@ -2574,6 +2618,7 @@ export function devDinner() {
 
 let treatEnt: Entity | null = null
 let treatAt: P3 | null = null
+let lureSeen = -1 // when the Sit lesson last had the treat out (time), so stale treats don't block taps
 let treatGone = 0 // seconds the treat is away (just eaten), before the next one is in your hand
 let lureHeld = false
 let lureInterest = 0 // 0..1: how keen the pup is on the treat
@@ -2644,6 +2689,7 @@ function lureHands(dt: number) {
   }
   if (!treatAt) return
   showTreat(treatAt)
+  lureSeen = time
 
   const easy = lessonDone * 0.02 // it gets the idea: a little more forgiving each time
   const dNose = Math.hypot(treatAt.x - nose.x, treatAt.y - nose.y, treatAt.z - nose.z)
@@ -3323,6 +3369,12 @@ function stepPup(dt: number) {
       }
       break
     case 'follow': {
+      // While another pup is having a lesson (or being carried to one), the rest wait in the Main
+      // Room so the classroom is just you and your student.
+      if (otherInLesson()) {
+        if (dogGoThroughDoor(ROOM_MAIN, dt)) waitInMainRoom(dt)
+        break
+      }
       // Trot along a little behind the vet, through doors too; wait beside them when they stop.
       const here = vetSpace()
       if (dogRoom !== here) {
