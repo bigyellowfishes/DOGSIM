@@ -882,56 +882,29 @@ let mq = 1
 const q = (n: number) => Math.round(n * mq)
 
 /** One stat bar on an owner card. */
-const StatBar = (props: { key: string; label: string; value: number; accent: Color4 }) => (
-  <UiEntity key={props.key} uiTransform={{ width: q(150), height: q(20), flexDirection: 'row', alignItems: 'center' }}>
-    <Label value={props.label} fontSize={q(13)} color={INK} textAlign="middle-left" uiTransform={{ width: q(60), height: q(20) }} />
-    <UiEntity uiTransform={{ width: q(84), height: q(9), borderRadius: q(5) }} uiBackground={{ color: Color4.fromHexString('#F1E6EC') }}>
-      <UiEntity uiTransform={{ width: Math.max(q(6), Math.round((q(84) * props.value) / 100)), height: q(9), borderRadius: q(5) }} uiBackground={{ color: props.accent }} />
-    </UiEntity>
-  </UiEntity>
-)
-
-type CardOwner = ReturnType<typeof getMatch>['owners'][number]
-
 /**
- * One trait on an owner's card. Wanted and the pup has it: green with a tick. Not wanted and the
- * pup has it: red with a cross. Otherwise quiet, so what matters for this pup stands out.
+ * One thing about their home, as five pips filled in their colour. What they're really into (four
+ * or five) reads in bold ink, what they can do without (none or one) fades back.
  */
-const TraitChip = (props: { key: string; label: string; has: boolean; bad: boolean; w: number }) => {
-  const look = props.has
-    ? props.bad
-      ? { bg: '#FFE1E4', border: '#E25562', ink: '#C23B4A', icon: 'assets/ui/cross.png' }
-      : { bg: '#DDF5E3', border: '#2FA84F', ink: '#23863E', icon: 'assets/ui/tick.png' }
-    : { bg: '#FFFFFF', border: '#E9DCE6', ink: '#9A879A', icon: '' }
+const StatBar = (props: { key: string; label: string; value: number; accent: Color4 }) => {
+  const n = Math.max(0, Math.min(5, Math.round(props.value / 20)))
+  const strong = n >= 4
+  const weak = n <= 1
   return (
-    <UiEntity
-      key={props.key}
-      uiTransform={{ width: props.w, height: q(28), margin: q(3), borderRadius: q(14), borderWidth: 2, borderColor: Color4.fromHexString(look.border), flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}
-      uiBackground={{ color: Color4.fromHexString(look.bg) }}
-    >
-      {look.icon ? <UiEntity uiTransform={{ width: q(16), height: q(16), margin: { right: q(4) } }} uiBackground={{ textureMode: 'stretch', texture: { src: look.icon } }} /> : null}
-      <Label value={props.label} fontSize={q(14)} color={Color4.fromHexString(look.ink)} uiTransform={{ height: q(22) }} />
-    </UiEntity>
-  )
-}
-
-/** A heading and its chips, two to a row (rows built by hand: wrapping to a width isn't reliable). */
-const ChipGroup = (props: { key: string; title: string; items: { label: string; has: boolean }[]; bad: boolean }) => {
-  const rows: { label: string; has: boolean }[][] = []
-  for (let i = 0; i < props.items.length; i += 2) rows.push(props.items.slice(i, i + 2))
-  return (
-    <UiEntity key={props.key} uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', margin: { top: q(4) } }}>
-      <Label value={props.title} fontSize={q(13)} color={props.bad ? Color4.fromHexString('#C23B4A') : Color4.fromHexString('#23863E')} uiTransform={{ height: q(18) }} />
-      {rows.map((r, k) => (
-        <UiEntity key={'r' + k} uiTransform={{ flexDirection: 'row', justifyContent: 'center' }}>
-          {r.map((it, j) => (
-            <TraitChip key={'c' + j} label={it.label} has={it.has} bad={props.bad} w={q(146)} />
-          ))}
-        </UiEntity>
+    <UiEntity key={props.key} uiTransform={{ width: q(156), height: q(24), flexDirection: 'row', alignItems: 'center' }}>
+      <Label value={props.label} fontSize={q(strong ? 15 : 14)} color={weak ? Color4.fromHexString('#B9A8B9') : INK} textAlign="middle-left" uiTransform={{ width: q(66), height: q(22) }} />
+      {[0, 1, 2, 3, 4].map((i) => (
+        <UiEntity
+          key={'p' + i}
+          uiTransform={{ width: q(14), height: q(14), borderRadius: q(7), margin: { left: q(2), right: q(1) }, borderWidth: 2, borderColor: i < n ? props.accent : Color4.fromHexString('#EADCE5') }}
+          uiBackground={{ color: i < n ? props.accent : Color4.White() }}
+        />
       ))}
     </UiEntity>
   )
 }
+
+type CardOwner = ReturnType<typeof getMatch>['owners'][number]
 
 /** One would-be owner on the Match panel, drawn as a little trading card. */
 const OwnerCard = (props: { i: number; key: string; o: CardOwner }) => {
@@ -962,11 +935,24 @@ const OwnerCard = (props: { i: number; key: string; o: CardOwner }) => {
           <Label value={o.home} fontSize={q(14)} color={PINK} textAlign="top-left" textWrap="wrap" uiTransform={{ width: q(160), height: q(66), margin: { top: q(6) } }} />
         </UiEntity>
       </UiEntity>
-      <Label value={`"${o.wish}"`} fontSize={q(15)} color={INK} textWrap="wrap" uiTransform={{ width: q(316), height: q(40), margin: { top: q(4) } }} />
-      {/* what they're looking for in a pup, and what they'd rather not have */}
-      <UiEntity uiTransform={{ width: '100%', height: q(150), flexDirection: 'column', alignItems: 'center' }}>
-        <ChipGroup key="likes" title={t('Looking for', 'Procura')} items={o.likes} bad={false} />
-        <ChipGroup key="dislikes" title={t('Not for them', 'Não combina')} items={o.dislikes} bad={true} />
+      {/* what home is like: what they love doing, and what they don't */}
+      <Label value={t('Life at home', 'Como é a casa')} fontSize={q(13)} color={PINK} uiTransform={{ height: q(18), margin: { top: q(6) } }} />
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between' }}>
+        <UiEntity uiTransform={{ flexDirection: 'column' }}>
+          {o.stats.slice(0, 3).map((st, k) => <StatBar key={'l' + k} label={st.label} value={st.value} accent={accent} />)}
+        </UiEntity>
+        <UiEntity uiTransform={{ flexDirection: 'column' }}>
+          {o.stats.slice(3).map((st, k) => <StatBar key={'r' + k} label={st.label} value={st.value} accent={accent} />)}
+        </UiEntity>
+      </UiEntity>
+      <Label value={`"${o.wish}"`} fontSize={q(16)} color={INK} textWrap="wrap" uiTransform={{ width: q(316), height: q(44), margin: { top: q(4) } }} />
+      {/* the one kind of pup that won't work for them, where you can't miss it */}
+      <UiEntity
+        uiTransform={{ width: q(316), height: q(40), flexDirection: 'row', alignItems: 'center', padding: { left: q(10), right: q(10) }, borderRadius: q(12), margin: { bottom: q(4) } }}
+        uiBackground={{ color: Color4.fromHexString('#FFE8EB') }}
+      >
+        <UiEntity uiTransform={{ width: q(18), height: q(18), margin: { right: q(8) } }} uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/ui/cross.png' } }} />
+        <Label value={t(`Not for: ${o.notFor}`, `Não combina: ${o.notFor}`)} fontSize={q(14)} color={Color4.fromHexString('#B23A4B')} textAlign="middle-left" textWrap="wrap" uiTransform={{ width: q(270), height: q(36) }} />
       </UiEntity>
       <UiEntity
         uiTransform={{ width: q(290), height: q(40), borderRadius: q(20), justifyContent: 'center', alignItems: 'center', margin: { top: q(4) } }}

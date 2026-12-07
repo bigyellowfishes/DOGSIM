@@ -1472,11 +1472,7 @@ export function getMatch() {
       notFor: o.notFor,
       accent: o.accent,
       portrait: o.portrait,
-      stats: o.stats,
-      // what they're after and what they'd rather not have, in the pup's own trait words, marked
-      // where this pup has it
-      likes: o.likes.map((id) => ({ label: TRAITS.find((x) => x.id === id)?.label ?? id, has: traits.some((x) => x.id === id) })),
-      dislikes: o.dislikes.map((id) => ({ label: TRAITS.find((x) => x.id === id)?.label ?? id, has: traits.some((x) => x.id === id) }))
+      stats: o.stats
     })),
     /** The pup's traits, one by one. */
     traitList: traits.map((x) => x.label)
