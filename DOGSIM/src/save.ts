@@ -32,6 +32,12 @@ export type Profile = {
   friends?: string[]
   /** The pups staying at the centre when you left. */
   pups?: SavedPup[]
+  /** Coins, earned looking after pups and finding them homes; spent on beds and bowls. */
+  coins?: number
+  /** Pup places (a bed and bowls each) the centre has: two to start with, more bought with coins. */
+  places?: number
+  /** How many pups you'd like at the centre at once (up to your places, and what your stars allow). */
+  wantPups?: number
   /** Background music on (true, the default) or switched off. */
   music?: boolean
   /** Language: 'pt' (Português) or 'en' (English). */
@@ -100,7 +106,7 @@ export const profile: Profile = emptyProfile()
 export const book = profile.dex
 let loaded = false
 /** Changes made before the saved copy arrived (added on top of it). */
-let early = { rating: 0, homed: 0, returned: 0 }
+let early = { rating: 0, homed: 0, returned: 0, coins: 0 }
 let dirty = false
 let saveTimer = 0
 const listeners: (() => void)[] = []
@@ -123,9 +129,12 @@ export function setupSaveClient() {
       profile.wish = profile.wish ?? saved.wish
       profile.lang = profile.lang ?? saved.lang
       profile.music = profile.music ?? saved.music
+      profile.coins = (saved.coins ?? 0) + early.coins
+      profile.places = Math.max(profile.places ?? 0, saved.places ?? 0) || undefined
+      profile.wantPups = profile.wantPups ?? saved.wantPups
       profile.pups = profile.pups ?? saved.pups ?? []
       profile.friends = Array.from(new Set([...(saved.friends ?? []), ...(profile.friends ?? [])]))
-      early = { rating: 0, homed: 0, returned: 0 }
+      early = { rating: 0, homed: 0, returned: 0, coins: 0 }
       loaded = true
       listeners.splice(0).forEach((f) => f())
       if (dirty) flush()
@@ -203,3 +212,24 @@ export function stampedCount() {
 }
 
 export { isServer, room as netRoom }
+
+/** Your coins. */
+export function coins() {
+  return profile.coins ?? 0
+}
+
+/** Earns coins (and saves). */
+export function addCoins(n: number) {
+  profile.coins = coins() + n
+  if (!loaded) early.coins += n
+  markDirty()
+}
+
+/** Spends coins if you have enough. True if spent. */
+export function spendCoins(n: number): boolean {
+  if (coins() < n) return false
+  profile.coins = coins() - n
+  if (!loaded) early.coins -= n
+  markDirty()
+  return true
+}

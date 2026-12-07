@@ -1,6 +1,6 @@
 import { Entity, MeshRenderer } from '@dcl/sdk/ecs'
 import { FLOOR_Y, ROOM_MAX, ROOM_MIN, SHIFT, WALL_HEIGHT } from './config'
-import { model, paint, paintTexture, part, TEXTURE_METRES } from './parts'
+import { model, paint, paperWall, part, setScale, wallTile } from './parts'
 
 // Main room extras: the two back walls with clear window openings and simple curtains, and a raised
 // nap area in the back corner: a plain box with a railing, a two-step staircase on its left and right
@@ -42,30 +42,16 @@ function wallPiece(
   const len = a1 - a0
   const mid = (a0 + a1) / 2
   const midY = (y0 + y1) / 2
-  const u0 = (a0 - span[0]) / (span[1] - span[0])
-  const u1 = (a1 - span[0]) / (span[1] - span[0])
-  // the wallpaper repeats at its drawn size along a bigger wall; both walls start it from the corner
-  const K = (span[1] - span[0]) / TEXTURE_METRES
-  const v0 = (y0 - F) / H
-  const v1 = (y1 - F) / H
+  void span
   if (along === 'x') {
     const box = part(parent, 'box', [mid, midY, B + T / 2], [len, y1 - y0, T])
     paint(box, WALL_BASE, 0.3)
-    const face = part(parent, 'none', [mid, midY, B - 0.003], [len, y1 - y0, 1])
-    const a = (u0 - 1) * K
-    const b = (u1 - 1) * K
-    MeshRenderer.setPlane(face, [a, v0, b, v0, b, v1, a, v1, a, v0, b, v0, b, v1, a, v1])
-    paintTexture(face, tex, glow, true)
   } else {
     const box = part(parent, 'box', [B + T / 2, midY, mid], [T, y1 - y0, len])
     paint(box, WALL_BASE, 0.25)
-    // Turned a quarter turn: the plane's own x then runs towards -Z, so flip u to match.
-    const face = part(parent, 'none', [B - 0.003, midY, mid], [len, y1 - y0, 1], undefined, [0, 90, 0])
-    const w0 = (1 - u1) * K
-    const w1 = (1 - u0) * K
-    MeshRenderer.setPlane(face, [w0, v0, w1, v0, w1, v1, w0, v1, w0, v0, w1, v0, w1, v1, w0, v1])
-    paintTexture(face, tex, glow, true)
   }
+  // the paper on the room side, at its true size, lined up from the back corner
+  paperWall(parent, along, B - 0.003, a0, a1, y0, y1, B, F, tex, glow, wallTile(tex, H))
 }
 
 /** A back wall built in four pieces round a window opening. */
@@ -213,4 +199,50 @@ function railRun(alongZ: boolean, a0: number, a1: number) {
       ? { x0: fixed - 0.02, x1: fixed + 0.02, z0: a0, z1: a1 }
       : { x0: a0, x1: a1, z0: fixed - 0.02, z1: fixed + 0.02 }
   )
+}
+
+// ---------------------------------------------------------------- extra pup places
+// Beyond the two beds on the platform, each pup place you buy brings a round bed with its own food
+// and water bowls into the Main Room (assets/props/place_*.glb, bowls to the bed's +X side).
+
+export const EXTRA_PLACES: { bed: P; glb: string }[] = [
+  { bed: { x: 9.75, z: 6.95 }, glb: 'place_mint.glb' },
+  { bed: { x: 6.95, z: 9.4 }, glb: 'place_peach.glb' },
+  { bed: { x: 8.85, z: 6.9 }, glb: 'place_lilac.glb' }
+]
+const placeModels: Entity[] = []
+let placesShown = 0
+
+/** Builds the extra places (hidden until bought). Call while the Main Room is being built. */
+export function buildPlaces() {
+  for (const p of EXTRA_PLACES) {
+    const e = model(undefined, p.glb, [p.bed.x, F, p.bed.z])
+    setScale(e, 0, 0, 0)
+    placeModels.push(e)
+  }
+}
+
+/** The footprint of place i (bed and bowls): pups may stand on it, the carer walks round. */
+function placeRect(i: number): Rect {
+  const b = EXTRA_PLACES[i].bed
+  return { x0: b.x - 0.16, x1: b.x + 0.4, z0: b.z - 0.16, z1: b.z + 0.16, dogOk: true }
+}
+
+/** Shows the first n extra places (they only ever get added), with their footprints and shadows. */
+export function showPlaces(n: number, obstacles: Rect[], addShadows: (rects: Rect[]) => void) {
+  const want = Math.max(0, Math.min(EXTRA_PLACES.length, n))
+  const added: Rect[] = []
+  for (let i = placesShown; i < want; i++) {
+    setScale(placeModels[i], 1, 1, 1)
+    const r = placeRect(i)
+    obstacles.push(r)
+    added.push(r)
+  }
+  if (added.length) addShadows(added)
+  placesShown = Math.max(placesShown, want)
+}
+
+/** The extra beds that are in the room. */
+export function extraBeds(): P[] {
+  return EXTRA_PLACES.slice(0, placesShown).map((p) => ({ ...p.bed }))
 }

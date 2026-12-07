@@ -27,11 +27,11 @@ import {
   setFirstPerson
 } from './camera'
 import { getParkRoot, PARK_ARRIVE, PARK_HOME, PARK_Y, showPark } from './park'
-import { avatarEmote, buildDog, buildVet, dressAsPlayer, DogModel, playerLook, tintVetAsPlayer, EYE_SCALE_VET, playBark, playPupClip, setPupBreed, VetModel } from './characters'
+import { buildDog, buildVet, dressAsPlayer, DogModel, playerLook, tintVetAsPlayer, EYE_SCALE_VET, playBark, playPupClip, setPupBreed, VetModel } from './characters'
 import { bowlDistance, Pup, PUPS, randomPup, shownHeight } from './pups'
 import { getPlayer } from '@dcl/sdk/players'
 import { bi, Bi, Lang, setLang, t as tl, tr } from './lang'
-import { book, changeRating, countHomed, countReturned, isProfileLoaded, markDirty, onProfileLoaded, Pet, profile, saveSystem, SavedPup, stampBreed } from './save'
+import { addCoins, book, changeRating, countHomed, spendCoins, countReturned, isProfileLoaded, markDirty, onProfileLoaded, Pet, profile, saveSystem, SavedPup, stampBreed } from './save'
 import { addStar, FOLLOW_MARKS, LESSON_SPOT, showMarks, TEACHER_SPOT } from './school'
 import { COURSE_LENGTH, COURSE_START, courseAt, courseHeight, setRunTimes } from './agility'
 import { fit, Owner, pickOwners } from './owners'
@@ -67,13 +67,13 @@ import {
   useVoice,
   Voice
 } from './effects'
-import { followShadow } from './shadows'
+import { followShadow, furnitureShadows } from './shadows'
 import { sfx } from './sfx'
 import { group, model, part, setPos, setRot, setScale, turnTowards, yawTo } from './parts'
 import { BEG_SPOT, BOARD, boardItem, carryItem, CARER_AT_BOWL, CARER_AT_HOB, chopItem, COOK_LOOK, dropIngredient, kitchenWaypoint, overBoard, overPot, POT, stirSpoon, WORKTOP_Y, FOOD_BOWL, resetKitchen, setFoodBowl, stirPot, WATER_BOWL } from './kitchen'
 import { BATH_FRONT, BATH_POOL, blowAir, CARER_AT_DRYER, CARER_AT_TUB, DRY, DRY_FRONT, handSpray, holdTool, setHood, soapBubbles } from './bath'
 import { adoptions, arrivals } from './kennels'
-import { groundAt, NAP_BEDS, NAP_TOP, napWaypoint, onNapPlatform } from './mainroom'
+import { extraBeds, groundAt, NAP_BEDS, NAP_TOP, napWaypoint, onNapPlatform, showPlaces } from './mainroom'
 import {
   EXITS,
   getCurrentRoom,
@@ -118,6 +118,8 @@ export const hud = {
   dexPage: 0,
   /** A fresh Doggidex stamp to show off for a few seconds (t counts down). */
   stamp: null as null | { id: string; breed: string; isNew: boolean; count: number; rating: number; t: number },
+  /** Coins just earned (shown beside your coins for a moment). */
+  coinGain: null as null | { n: number; t: number },
   /** The bath mini game's panel: a title, what to do, and progress. */
   mini: null as null | { title: string; hint: string; done: number; total: number; buttons?: string[]; recipe?: { name: string; done: boolean }[] },
   /** A mini game's first-person view: on, stepped out of ('off'), or none to offer. */
@@ -740,10 +742,69 @@ function addSlot(pet = false): Slot {
 // turned away; an empty kennel just isn't refilled until the stars come back.
 
 export const MAX_KENNELS = 5
+/** Coins for each care job done (a bath, a meal, a lesson...). */
+const COINS_PER_JOB = 5
+/** Coins for a home that sticks, and for a perfect match. */
+const COINS_HOME = 30
+const COINS_PERFECT_HOME = 50
 
-/** How many kennels the centre's rating has earned. */
-export function kennels() {
+// How many pups at once: up to what your stars allow AND the pup places (bed and bowls) you have.
+// Two places come with the centre; more are bought with coins. Within that, you choose.
+
+/** Pups at once the centre's star rating allows. */
+export function starLimit() {
   return Math.max(1, Math.min(MAX_KENNELS, Math.floor(profile.rating)))
+}
+
+/** Pup places (a bed and bowls each) you have: two to start with. */
+export function ownedPlaces() {
+  return Math.max(2, Math.min(MAX_KENNELS, profile.places ?? 2))
+}
+
+/** The most pups you could have at once right now. */
+export function maxPups() {
+  return Math.min(ownedPlaces(), starLimit())
+}
+
+/** How many pups the centre looks after at once: your choice, within what's allowed. */
+export function kennels() {
+  return Math.max(1, Math.min(profile.wantPups ?? maxPups(), maxPups()))
+}
+
+/** Cost of the next pup place (bed and bowls), or 0 if you have them all. */
+export function placePrice() {
+  const owned = ownedPlaces()
+  return owned >= MAX_KENNELS ? 0 : PLACE_PRICES[owned - 2]
+}
+const PLACE_PRICES = [60, 120, 200]
+
+/** One more (+1) or one fewer (-1) pup at once. Pups already here stay until they're adopted. */
+export function changeWantPups(d: number) {
+  const n = Math.max(1, Math.min(maxPups(), kennels() + d))
+  profile.wantPups = n
+  markDirty()
+  kennelCheck = 0
+}
+
+/** Buys the next bed and bowls with coins. True if bought. */
+export function buyPlace(): boolean {
+  const price = placePrice()
+  if (!price || !spendCoins(price)) return false
+  const wasMax = kennels() >= maxPups()
+  profile.places = ownedPlaces() + 1
+  showPlaces(ownedPlaces() - 2, ROOMS[ROOM_MAIN].obstacles, (rects) => furnitureShadows(ROOMS[ROOM_MAIN].root, rects))
+  // you were already at your limit: the new bed means room for one more
+  if (wasMax && starLimit() >= ownedPlaces()) profile.wantPups = kennels() + 1
+  markDirty()
+  sfx('chime')
+  kennelCheck = 0
+  return true
+}
+
+/** Earns coins, with a little "+n" by your coins. */
+function earnCoins(n: number) {
+  addCoins(n)
+  hud.coinGain = { n: (hud.coinGain && hud.coinGain.t > 0 ? hud.coinGain.n : 0) + n, t: 2.2 }
 }
 
 /** A centre pup waiting for a kennel to open up again (adopted, and over the limit). */
@@ -767,9 +828,12 @@ function checkKennels() {
       })
     else addSlot()
   }
-  if (cap > kennelsShown) {
-    hud.message = tl('The centre earned a new kennel! Another pup is on the way.', 'O centro ganhou um canil novo! Mais um filhote está a caminho.')
-    kennelsShown = cap
+  if (starLimit() > kennelsShown) {
+    hud.message =
+      starLimit() > ownedPlaces()
+        ? tl('Your stars allow another pup! Buy a bed and bowls for them.', 'Suas estrelas permitem mais um filhote! Compre uma caminha e tigelas.')
+        : tl('Your stars allow another pup!', 'Suas estrelas permitem mais um filhote!')
+    kennelsShown = starLimit()
   }
 }
 
@@ -967,8 +1031,13 @@ export function setupGame() {
     hideJoystick: true,
     hideCrosshair: true
   })
-  // The real avatar stays put (hidden under the backdrop); the vet moves by clicking.
-  InputModifier.createOrReplace(engine.PlayerEntity, { mode: InputModifier.Mode.Standard({ disableAll: true }) })
+  // The real avatar stays put (hidden under the backdrop); the vet moves by clicking. Everything is
+  // switched off by name as well as "all", emotes included (some explorers let emotes through
+  // disableAll), and put back if the explorer ever drops it.
+  lockPlayer()
+  engine.addSystem(function keepPlayerLocked() {
+    if (!InputModifier.has(engine.PlayerEntity)) lockPlayer()
+  })
   vet = buildVet(vetPos.x, vetPos.z)
   if (USE_PLAYER_AVATAR) {
     carer = engine.addEntity()
@@ -978,7 +1047,8 @@ export function setupGame() {
   // your own pup, if you kept one on an earlier visit, is waiting by your side
   onProfileLoaded(() => {
     if (profile.lang) setLang(profile.lang)
-    kennelsShown = kennels()
+    kennelsShown = starLimit()
+    showPlaces(ownedPlaces() - 2, ROOMS[ROOM_MAIN].obstacles, (rects) => furnitureShadows(ROOMS[ROOM_MAIN].root, rects))
     if (profile.pet && !slots.some((sl) => sl.pet)) spawnPet(profile.pet)
     restorePups(profile.pups ?? [])
   })
@@ -1232,6 +1302,78 @@ function onItsWay() {
   }
 }
 
+// ---------------------------------------------------------------- pups keep their own space
+// Pups never stand inside one another: any two that get too close are eased apart. A pup that's
+// busy with something in its spot (napping, in the bath, at a lesson, eating, waiting for a family)
+// holds its ground and the other one steps round it.
+
+/** States where a pup stays exactly where it is (the other pup gives way). */
+const HOLDS_GROUND: DogState[] = ['nap', 'wash', 'learn', 'eat', 'dinner', 'ready', 'agility', 'leave', 'arrive', 'petted', 'wait', 'playdate']
+
+function separatePups(dt: number) {
+  const list = slots.map((sl) =>
+    withPup(sl, () => ({
+      sl,
+      room: dogRoom,
+      x: dogPos.x,
+      z: dogPos.z,
+      // about half its length: pups are longer than they are wide
+      r: dogTop() * 0.45 + 0.04,
+      fixed: HOLDS_GROUND.includes(dogState) || (dogState === 'drink' && atBowl),
+      skip: dogState === 'away' || dogState === 'carried' || !dogVisible() || dogY > groundIn(dogRoom, dogPos.x, dogPos.z) + 0.12
+    }))
+  )
+  const ease = Math.min(1, dt * 30)
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i]
+      const b = list[j]
+      if (a.skip || b.skip || a.room !== b.room || (a.fixed && b.fixed)) continue
+      let dx = b.x - a.x
+      let dz = b.z - a.z
+      let d = Math.hypot(dx, dz)
+      const want = a.r + b.r
+      if (d >= want) continue
+      if (d < 1e-4) {
+        // exactly on top of each other: part them sideways (a different way for each pair)
+        const ang = (a.sl.id * 2.4 + b.sl.id * 1.3) % (Math.PI * 2)
+        dx = Math.cos(ang)
+        dz = Math.sin(ang)
+        d = 1
+      }
+      const push = (want - d) * ease
+      const wa = a.fixed ? 0 : b.fixed ? 1 : 0.5
+      const wb = 1 - wa
+      const nudge = (p: typeof a, k: number, sign: number) => {
+        if (k <= 0) return
+        const nx = p.x + sign * (dx / d) * push * k
+        const nz = p.z + sign * (dz / d) * push * k
+        if (!isFree(nx, nz, DOG_R, true, p.room)) return
+        p.x = nx
+        p.z = nz
+        withPup(p.sl, () => {
+          dogPos.x = nx
+          dogPos.z = nz
+        })
+      }
+      nudge(a, wa, -1)
+      nudge(b, wb, 1)
+    }
+}
+
+/** Dev/tests: how close the closest two pups in the same room are, against how far apart they should be. */
+export function devPupGap() {
+  let worst = Infinity
+  for (let i = 0; i < slots.length; i++)
+    for (let j = i + 1; j < slots.length; j++) {
+      const a = withPup(slots[i], () => ({ room: dogRoom, x: dogPos.x, z: dogPos.z, r: dogTop() * 0.45 + 0.04, on: dogState !== 'away' && dogVisible() }))
+      const b = withPup(slots[j], () => ({ room: dogRoom, x: dogPos.x, z: dogPos.z, r: dogTop() * 0.45 + 0.04, on: dogState !== 'away' && dogVisible() }))
+      if (!a.on || !b.on || a.room !== b.room) continue
+      worst = Math.min(worst, Math.hypot(a.x - b.x, a.z - b.z) / (a.r + b.r))
+    }
+  return worst
+}
+
 /** Every frame: walks the carer after the pup it's going along with. */
 function escortStep() {
   if (!escort) return
@@ -1387,7 +1529,7 @@ function spareBed(): P {
       else if (dogState === 'nap') claims.push({ x: dogPos.x, z: dogPos.z })
     })
   }
-  const order = hasPet ? [NAP_BEDS[1]] : [NAP_BEDS[1], NAP_BEDS[0]]
+  const order = hasPet ? [NAP_BEDS[1], ...extraBeds()] : [NAP_BEDS[1], ...extraBeds(), NAP_BEDS[0]]
   const open = order.find((b) => !claims.some((c) => Math.hypot(c.x - b.x, c.z - b.z) < 0.15))
   // both taken: a snooze on the rug in front of the beds
   return open ? { ...open } : nearestFree((NAP_BEDS[0].x + NAP_BEDS[1].x) / 2 - 0.5, (NAP_BEDS[0].z + NAP_BEDS[1].z) / 2 - 0.5, DOG_R)
@@ -1410,7 +1552,7 @@ function freeBed(isPet: boolean): P {
       else if (dogState === 'nap') claims.push({ x: dogPos.x, z: dogPos.z })
     })
   }
-  const open = NAP_BEDS.filter((b) => !claims.some((c) => Math.hypot(c.x - b.x, c.z - b.z) < 0.15))
+  const open = [...NAP_BEDS, ...extraBeds()].filter((b) => !claims.some((c) => Math.hypot(c.x - b.x, c.z - b.z) < 0.15))
   return open.length ? { ...open[Math.floor(Math.random() * open.length)] } : here
 }
 
@@ -1629,11 +1771,11 @@ let pupsRestored = false
 const ARRIVALS_WAIT = 4
 /** Where returning pups wait in the Main Room (spread out by kennel). */
 const HOME_SPOTS = [
-  { x: 8.6, z: 7.0 },
-  { x: 9.3, z: 7.15 },
-  { x: 9.8, z: 7.6 },
-  { x: 8.2, z: 6.75 },
-  { x: 9.0, z: 6.75 }
+  { x: 8.7, z: 7.75 },
+  { x: 9.25, z: 7.95 },
+  { x: 8.55, z: 8.3 },
+  { x: 9.0, z: 8.55 },
+  { x: 8.45, z: 8.8 }
 ]
 
 /** Puts the saved pups back: in the kennels' slots, standing in the Main Room. */
@@ -1701,6 +1843,22 @@ function rememberPupsSystem(dt: number) {
   markDirty()
 }
 
+/** No walking, running, jumping, gliding or emotes for the real avatar: you play as the carer. */
+function lockPlayer() {
+  InputModifier.createOrReplace(engine.PlayerEntity, {
+    mode: InputModifier.Mode.Standard({
+      disableAll: true,
+      disableWalk: true,
+      disableJog: true,
+      disableRun: true,
+      disableJump: true,
+      disableEmote: true,
+      disableDoubleJump: true,
+      disableGliding: true
+    })
+  })
+}
+
 /** Dev/tests: what would be saved about the centre's pups, and putting saved pups back. */
 export function devSavedPups() {
   return pupsNow()
@@ -1727,6 +1885,8 @@ function finishLeaving() {
     // ...and lifts the centre's star rating: a quarter star, or half for a perfect fit.
     const lift = changeRating(o && fit(o, traits) >= 2 ? 0.5 : 0.25)
     hud.stamp = { id: dog.pup.id, breed: dog.pup.name, isNew, count: book[dog.pup.id], rating: lift, t: 5 }
+    // a home that sticks pays the centre, a perfect match a bit more
+    earnCoins(o && fit(o, traits) >= 2 ? COINS_PERFECT_HOME : COINS_HOME)
   } else {
     // Not the right fit. The pup will come back as the next arrival.
     returning = { pup: dog.pup, name: hud.name, traits, from: o, tried: [...triedHomes, o.kindId] }
@@ -1757,7 +1917,11 @@ function needs(kind: NeedKind) {
   return openNeeds.some((t) => t.need === kind)
 }
 
+/** Bath steps after the rinse: the mud's gone, even though the pup isn't dried yet. */
+const WASHED: WashPhase[] = ['out', 'todry', 'up', 'dry', 'shakeoff', 'down']
+
 function isMuddy() {
+  if (dogState === 'wash' && WASHED.includes(washPhase)) return false
   return openNeeds.some((t) => t.id === 'digger')
 }
 
@@ -1792,6 +1956,7 @@ function meetNeed(kind: NeedKind): boolean {
   }
   // the last heart always comes from the cuddle
   hud.happy = Math.min(MAX_HAPPY - 1, hud.happy + 1)
+  earnCoins(COINS_PER_JOB)
   hud.message = needHint()
   say(t.thanks, 1.4)
   dogState = 'happy'
@@ -2265,12 +2430,18 @@ function crossToNeighbour(dir: number) {
   vetYaw = dir > 0 ? 90 : 0
   vetTarget = dir > 0 ? { x: entry.x + 0.45, z: entry.z } : { x: entry.x, z: entry.z + 0.45 }
   turnToNeighbour(dir, () => showRoom(next))
+  let followers = 0
   for (const sl of slots)
     withPup(sl, () => {
       if (dogState === 'follow' && dogRoom === from) {
         dogRoom = next
-        dogPos.x = entry.x
-        dogPos.z = entry.z
+        // side by side along the edge, not all on the same spot
+        const n = followers++
+        const off = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 0.34
+        const at = dir > 0 ? { x: entry.x, z: entry.z + off } : { x: entry.x + off, z: entry.z }
+        const ok = isFree(at.x, at.z, DOG_R, true, next)
+        dogPos.x = ok ? at.x : entry.x
+        dogPos.z = ok ? at.z : entry.z
         dogYaw = vetYaw
       }
       if (dogState === 'listen') {
@@ -2289,7 +2460,6 @@ function arrivedAtDog() {
     return
   }
   petTimer = PET_TIME
-  if (carer) avatarEmote(carer, 'kiss')
   heartTimer = 0
   dogState = 'petted'
   hud.pets += 1
@@ -2325,11 +2495,11 @@ function otherInLesson() {
 
 /** Waiting spots in the Main Room, out of the kitchen and clear of the beds: fanned by slot. */
 const WAIT_SPOTS = [
-  { x: 8.95, z: 7.05 },
-  { x: 9.45, z: 7.2 },
-  { x: 8.6, z: 6.85 },
-  { x: 9.85, z: 7.45 },
-  { x: 8.25, z: 6.8 }
+  { x: 8.7, z: 7.75 },
+  { x: 9.25, z: 7.95 },
+  { x: 8.55, z: 8.3 },
+  { x: 9.0, z: 8.55 },
+  { x: 8.45, z: 8.8 }
 ]
 
 /** Trot to a waiting spot in the Main Room and sit there looking towards Puppy School. */
@@ -2350,8 +2520,8 @@ function waitInMainRoom(dt: number) {
 function followStep(dt: number) {
   // several followers fan out behind you instead of piling up
   const k = slotIndex()
-  const back = ((vetYaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 38) * Math.PI) / 180
-  const dist = 0.4 + Math.ceil(k / 2) * 0.12
+  const back = ((vetYaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 48) * Math.PI) / 180
+  const dist = 0.42 + Math.ceil(k / 2) * 0.2
   const spot = { x: vetPos.x - Math.sin(back) * dist, z: vetPos.z - Math.cos(back) * dist }
   const atSpot = Math.hypot(spot.x - dogPos.x, spot.z - dogPos.z) < 0.05
   if (!atSpot && Math.hypot(vetPos.x - dogPos.x, vetPos.z - dogPos.z) > 0.5) {
@@ -3309,6 +3479,7 @@ function washHands(dt: number) {
           handSpray(false)
           holdTool(null)
           washPhase = 'out'
+          clearPawPrints() // clean paws now: the muddy trail goes too
           hopT = 0
           spots.forEach((q) => (q.wet = 1))
           hud.mini = { title: tl('Squeaky clean!', 'Limpinho!'), hint: '', done: spots.length, total: spots.length }
@@ -3371,6 +3542,7 @@ function finishPatch() {
       handSpray(false)
       holdTool(null)
       washPhase = 'out'
+      clearPawPrints() // clean paws now: the muddy trail goes too
       hopT = 0
       spots.forEach((q) => (q.wet = 1))
       hud.mini = { title: tl('Squeaky clean!', 'Limpinho!'), hint: '', done: spots.length, total: spots.length }
@@ -3419,7 +3591,12 @@ function dogSystem(dt: number) {
     hud.stamp.t -= dt
     if (hud.stamp.t <= 0) hud.stamp = null
   }
+  if (hud.coinGain) {
+    hud.coinGain.t -= dt
+    if (hud.coinGain.t <= 0) hud.coinGain = null
+  }
   for (const sl of slots.slice()) withPup(sl, () => stepPup(dt))
+  separatePups(dt)
   // The Follow lesson's marks, for whichever pup is having that lesson (once, not per pup, or the
   // pups after it would hide them again)
   const trainee = slots.find((sl) => stateOf(sl) === 'learn' && withPup(sl, () => lessonPhase === 'follow'))
@@ -3982,7 +4159,6 @@ function stepPup(dt: number) {
           dogState = 'happy'
           dogTimer = 0.9
           hud.arrived += 1
-          if (carer && dogRoom === vetSpace()) avatarEmote(carer, 'wave')
           if (returning) {
             hud.message = tl(
               `${hud.name} came back from ${returning.from.name}'s home. It wasn't the right fit, and ${hud.name} is a bit nervous now.`,
@@ -4030,7 +4206,6 @@ function stepPup(dt: number) {
         dogMoving = true
         if (walkStraight(dogPos, adoptions.inside, DOG_TROT_SPEED * dt)) {
           adoptions.setOpen(false)
-          if (carer && dogRoom === vetSpace()) avatarEmote(carer, 'wave')
           finishLeaving()
           dogState = 'away'
           dogTimer = 3

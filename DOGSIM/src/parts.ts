@@ -166,3 +166,64 @@ export function texturedFace(
   paintTexture(face, src, glow, true)
   return face
 }
+
+/** The size one copy of a wall texture covers on the wall (metres): its full height, and as wide as its pixels say. */
+export function wallTile(src: string, wallHeight: number) {
+  // wall.png is 1024x512 (2:1), tiles.png 630x252 (2.5:1)
+  const aspect = src.includes('tiles') ? 2.5 : 2
+  return { w: wallHeight * aspect, h: wallHeight }
+}
+
+/**
+ * Papers a stretch of wall with a texture at its true proportions. The stretch is cut into whole and
+ * part copies of the texture, each its own face with coordinates inside 0..1, so nothing depends on
+ * the explorer repeating a texture (where it doesn't, a repeated pattern comes out stretched).
+ * Copies line up from the room's back corner (`corner`), so the two walls meet there.
+ *
+ * along 'x': the wall runs along X at z = at, facing -Z.
+ * along 'z': the wall runs along Z at x = at, facing -X (turned a quarter turn).
+ * a0..a1: where it runs from and to; y0..y1: its bottom and top; floorY: where the pattern starts.
+ */
+export function paperWall(
+  parent: Entity | undefined,
+  along: 'x' | 'z',
+  at: number,
+  a0: number,
+  a1: number,
+  y0: number,
+  y1: number,
+  corner: number,
+  floorY: number,
+  src: string,
+  glow: number,
+  tile: { w: number; h: number }
+) {
+  // s: distance along the wall in the direction the face's own x runs, with 0 at the corner
+  const sOf = (a: number) => (along === 'x' ? a - corner : corner - a)
+  const s0 = Math.min(sOf(a0), sOf(a1))
+  const s1 = Math.max(sOf(a0), sOf(a1))
+  const t0 = y0 - floorY
+  const t1 = y1 - floorY
+  for (let i = Math.floor(s0 / tile.w); i * tile.w < s1 - 1e-4; i++) {
+    const c0 = i * tile.w
+    const p0 = Math.max(c0, s0)
+    const p1 = Math.min(c0 + tile.w, s1)
+    if (p1 - p0 < 1e-4) continue
+    for (let j = Math.floor(t0 / tile.h); j * tile.h < t1 - 1e-4; j++) {
+      const r0 = j * tile.h
+      const q0 = Math.max(r0, t0)
+      const q1 = Math.min(r0 + tile.h, t1)
+      if (q1 - q0 < 1e-4) continue
+      const u0 = (p0 - c0) / tile.w
+      const u1 = (p1 - c0) / tile.w
+      const v0 = (q0 - r0) / tile.h
+      const v1 = (q1 - r0) / tile.h
+      const mid = (p0 + p1) / 2
+      const y = floorY + (q0 + q1) / 2
+      const pos: V3 = along === 'x' ? [corner + mid, y, at] : [at, y, corner - mid]
+      const face = part(parent, 'none', pos, [p1 - p0, q1 - q0, 1], undefined, along === 'x' ? [0, 0, 0] : [0, 90, 0])
+      MeshRenderer.setPlane(face, [u0, v0, u1, v0, u1, v1, u0, v1, u0, v0, u1, v0, u1, v1, u0, v1])
+      paintTexture(face, src, glow)
+    }
+  }
+}

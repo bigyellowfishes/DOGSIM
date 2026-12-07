@@ -169,7 +169,9 @@ function effectsSystem(dt: number) {
   if (markerTimer < 1) {
     markerTimer += dt * 2.2
     const k = Math.min(1, markerTimer)
-    const s = 0.08 + k * 0.16
-    setScale(marker, s, 0.008 * (1 - k), s)
+    // a quick ripple that grows and is gone (a flattened disc still shows its top, so it's
+    // scaled right down to nothing at the end rather than left lying on the floor)
+    const s = k >= 1 ? 0 : (0.08 + k * 0.16) * (k > 0.7 ? (1 - k) / 0.3 : 1)
+    setScale(marker, s, k >= 1 ? 0 : 0.008 * (1 - k), s)
   }
 }

@@ -17,10 +17,10 @@ import { BATH_OBSTACLES, buildBath } from './bath'
 import { buildKennels } from './kennels'
 import { buildSchool, SCHOOL_OBSTACLES } from './school'
 import { AGILITY_OBSTACLES, buildAgility } from './agility'
-import { buildNapArea, buildWindowWalls, NAP_OBSTACLES } from './mainroom'
+import { buildNapArea, buildPlaces, buildWindowWalls, NAP_OBSTACLES } from './mainroom'
 import { buildKitchen, KITCHEN_OBSTACLES, kitchenSystem } from './kitchen'
 import { PARK_MAX, PARK_MIN, PARK_OBSTACLES } from './park'
-import { group, model, part, setBuildRoot, setScale, texturedFace, TEXTURE_METRES } from './parts'
+import { group, model, paperWall, part, setBuildRoot, setScale, texturedFace, wallTile } from './parts'
 
 // The clinic is four little isometric rooms arranged round the middle of the building, each turned
 // a quarter turn from the last (see camera.ts). Only the room the vet is in is shown (plus its
@@ -165,6 +165,7 @@ export function setupRoom() {
       buildKennels()
       buildNapArea()
       buildKitchen()
+      buildPlaces()
       room.obstacles.push(...NAP_OBSTACLES, ...KITCHEN_OBSTACLES)
     } else if (index === ROOM_BATH) {
       buildBath(room)
@@ -245,9 +246,8 @@ function buildShell(style: RoomStyle, root: Entity, S: number): Room {
   part(undefined, 'box', [c, F - 0.24, c], [S + 0.22, 0.28, S + 0.22], '#F2CDA8')
   part(undefined, 'box', [c, F - 0.105, c], [S + 0.12, 0.03, S + 0.12], '#FFB3C6')
   // The floor: a plain slab with the checks on a face over it, repeating at their drawn size.
-  const K = S / TEXTURE_METRES
   part(undefined, 'box', [c, F - 0.053, c], [S, 0.1, S], '#FFF7EC', [0, 0, 0], 0.4)
-  texturedFace(undefined, [c, F, c], [S, S, 1], [90, 0, 0], 'assets/textures/floor.png', 0.4, 0, K, 0, K)
+  texturedFace(undefined, [c, F, c], [S, S, 1], [90, 0, 0], 'assets/textures/floor.png', 0.4, 0, 1, 0, 1)
 
   // Papered (or tiled) walls with cream wainscoting, a pink rail and soft white caps. The +X wall is
   // built along X and turned a quarter turn so its pattern maps the same way as the other wall's.
@@ -260,8 +260,8 @@ function buildShell(style: RoomStyle, root: Entity, S: number): Room {
     const base = style.wall.includes('tiles') ? '#D7F2FA' : '#FFD3DF'
     part(room.wallZ, 'box', [c, F + WALL_HEIGHT / 2, B + T / 2], [S + T, WALL_HEIGHT, T], base, [0, 0, 0], 0.35)
     part(room.wallX, 'box', [B + T / 2, F + WALL_HEIGHT / 2, c], [S, WALL_HEIGHT, T], base, [0, 90, 0], 0.28)
-    texturedFace(room.wallZ, [c, F + WALL_HEIGHT / 2, B - 0.003], [S, WALL_HEIGHT, 1], [0, 0, 0], style.wall, 0.35, -K, 0)
-    texturedFace(room.wallX, [B - 0.003, F + WALL_HEIGHT / 2, c], [S, WALL_HEIGHT, 1], [0, 90, 0], style.wall, 0.28, 0, K)
+    paperWall(room.wallZ, 'x', B - 0.003, A, B, F, F + WALL_HEIGHT, B, F, style.wall, 0.35, wallTile(style.wall, WALL_HEIGHT))
+    paperWall(room.wallX, 'z', B - 0.003, A, B, F, F + WALL_HEIGHT, B, F, style.wall, 0.28, wallTile(style.wall, WALL_HEIGHT))
   }
   part(room.wallZ, 'box', [c, F + 0.19, B - 0.012], [S, 0.38, 0.025], '#FFF6EE')
   part(room.wallX, 'box', [B - 0.012, F + 0.19, c], [0.025, 0.38, S], '#FFF6EE')
