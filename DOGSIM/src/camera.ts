@@ -104,10 +104,9 @@ let focusEntity: Entity
 let cams: Entity[] = []
 /**
  * Zoom is one smooth amount: zoomF eases towards zoomTarget every frame, and the room camera glides
- * with it (no cuts between cameras). 0 is the closest; ZOOM_DEFAULT is where you start. In from
- * there the camera moves closer; out from there it rises higher over the room (looking down more
- * steeply), which keeps it inside the parcel and needs no lens change (the phone explorer may
- * ignore one). zoomLevel is the nearest notch (the park view still steps between its lenses).
+ * with it (no cuts between cameras). 0 is the closest; ZOOM_DEFAULT is where you start. The
+ * camera moves straight in or back along its view, with no lens change (the phone explorer may
+ * ignore one). zoomLevel is the nearest notch.
  */
 let zoomLevel = ZOOM_DEFAULT
 let zoomF = ZOOM_DEFAULT
@@ -135,8 +134,14 @@ let fpFocus: Entity
 /** The first-person lens: wide enough to see your hands' work and the pup. */
 const FP_FOV = 52
 /** Seconds the camera takes to swoop down to (and back up from) first person. */
-const FP_BLEND = 0.8
+const FP_BLEND = 0.35
 let parkCamPosition = Vector3.Zero()
+/**
+ * How far out (sideways) the camera may go from what it's looking at. The scene is 3 x 3 parcels
+ * with the building in the middle one, so 20 m keeps it inside the scene whichever way it faces
+ * (Decentraland switches a scene's camera off if it leaves the scene).
+ */
+const CAM_FAR = 20
 
 function place() {
   const a = (yaw * Math.PI) / 180
@@ -159,11 +164,12 @@ function place() {
     const d = distOf(i) * Math.pow(distOf(i + 1) / distOf(i), u)
     const d0 = orbit / Math.cos((CAM_ELEVATION_DEG * Math.PI) / 180)
     const dist = d0 * d
+    // straight back along the view (the scene's parcels round the building leave room for it)
     let r = dist * Math.cos((CAM_ELEVATION_DEG * Math.PI) / 180)
     let h = r * tilt
-    if (r > orbit) {
-      // further out than the parcel allows sideways: go up instead
-      r = orbit
+    if (r > CAM_FAR) {
+      // (only if it ever ran out of scene: up instead)
+      r = CAM_FAR
       h = Math.sqrt(dist * dist - r * r)
     }
     return Vector3.create(FOCUS.x + Math.cos(a) * r, FOCUS.y + h, FOCUS.z + Math.sin(a) * r)
@@ -191,12 +197,17 @@ function place() {
   const r = (angle * Math.PI) / 180
   const dx = Math.cos(a) * Math.cos(r) + Math.sin(a) * Math.sin(r)
   const dz = -Math.cos(a) * Math.sin(r) + Math.sin(a) * Math.cos(r)
-  const parkHeight = PARK_CAM_RADIUS * Math.tan((CAM_ELEVATION_DEG * Math.PI) / 180)
-  parkCamPosition = Vector3.create(
-    PARK_FOCUS.x + dx * PARK_CAM_RADIUS,
-    PARK_FOCUS.y + parkHeight,
-    PARK_FOCUS.z + dz * PARK_CAM_RADIUS
-  )
+  // Zooming in the park moves the camera too (closer in, or up higher out), like the rooms: one lens,
+  // because the phone explorer ignores a change of lens.
+  const el = (CAM_ELEVATION_DEG * Math.PI) / 180
+  const pt0 = Math.tan((ZOOM_FOVS[ZOOM_DEFAULT] * Math.PI) / 360)
+  const pDist = (i: number) => Math.tan((ZOOM_FOVS[Math.max(0, Math.min(ZOOM_FOVS.length - 1, i))] * Math.PI) / 360) / pt0
+  const pi = Math.floor(zoomF)
+  const pd = pDist(pi) * Math.pow(pDist(pi + 1) / pDist(pi), zoomF - pi)
+  const pAway = (PARK_CAM_RADIUS / Math.cos(el)) * pd
+  const pr = Math.min(CAM_FAR, pAway * Math.cos(el))
+  const parkHeight = pr < CAM_FAR ? pr * Math.tan(el) : Math.sqrt(pAway * pAway - pr * pr)
+  parkCamPosition = Vector3.create(PARK_FOCUS.x + dx * pr, PARK_FOCUS.y + parkHeight, PARK_FOCUS.z + dz * pr)
   const parkRotation = Quaternion.fromLookAt(parkCamPosition, PARK_FOCUS)
   for (const cam of parkCams) {
     const t = Transform.getMutable(cam)
@@ -225,7 +236,7 @@ function activate(level: number) {
     return
   }
   // the room view has one camera that glides as you zoom; the park still has one per notch
-  const cam = inPark ? parkCams[level] : landingTimer > 0 ? slowCams[0] : cams[0]
+  const cam = inPark ? parkCams[ZOOM_DEFAULT] : landingTimer > 0 ? slowCams[0] : cams[0]
   MainCamera.createOrReplace(engine.CameraEntity, { virtualCameraEntity: cam })
 }
 
@@ -250,6 +261,11 @@ export function setFirstPerson(view: { eye: P3; look: P3 } | null) {
   fp = view
   placeFp()
   activate(zoomLevel)
+}
+
+/** The first-person view in use (room frame) and its lens, or null. */
+export function firstPersonView(): { eye: P3; look: P3; fov: number } | null {
+  return fp && !inPark ? { eye: fp.eye, look: fp.look, fov: FP_FOV } : null
 }
 
 export function isFirstPerson() {
@@ -333,9 +349,14 @@ export function setupCamera() {
       }
       changed = true
     }
+    if (spinVel !== 0) {
+      targetYaw += spinVel * dt
+      spinVel *= Math.exp(-dt * 4.5)
+      if (Math.abs(spinVel) < 4) spinVel = 0
+    }
     const diff = targetYaw - yaw
     if (Math.abs(diff) > 0.01) {
-      yaw += diff * Math.min(1, dt * 10)
+      yaw += diff * Math.min(1, dt * 14)
       changed = true
     }
     if (turnT < 1) {
@@ -361,8 +382,13 @@ export function setupCamera() {
  * dir = +1 for the room on the right, -1 for the room on the left.
  */
 export function turnToNeighbour(dir: number, done: () => void) {
+  turnRooms(dir, done)
+}
+
+/** Swings the camera round the building by this many rooms (+ to the right, - to the left). */
+export function turnRooms(steps: number, done: () => void) {
   turnFrom = angle
-  turnTo = angle + dir * 90
+  turnTo = angle + steps * 90
   turnT = 0
   onTurned = done
 }
@@ -386,8 +412,16 @@ export function worldDirToRoomFrame(d: { x: number; y: number; z: number }) {
 /** Spins the view around the room. Any angle, no limits. */
 export function rotateView(degrees: number) {
   if (fp) return // first person looks where the job is
+  spinVel = 0
   if (Number.isFinite(degrees)) targetYaw += degrees
 }
+
+/** Let go of a spin while it's moving: it carries on a little and slows to a stop (degrees/second). */
+export function flingView(degreesPerSecond: number) {
+  if (fp || !Number.isFinite(degreesPerSecond)) return
+  spinVel = Math.max(-540, Math.min(540, degreesPerSecond))
+}
+let spinVel = 0
 
 /** +1 zooms out one level, -1 zooms in one level. */
 export function zoomView(steps: number) {
@@ -451,7 +485,7 @@ export function worldToScreen(x: number, y: number, z: number): { x: number; y: 
   const canvas = UiCanvasInformation.getOrNull(engine.RootEntity)
   const aspect = canvas && canvas.height > 0 ? canvas.width / canvas.height : 16 / 9
   const lens = lensSets.find((l) => l.size === lensSize)
-  const fov = first ? FP_FOV : inPark ? PARK_FOVS[zoomLevel] : lens ? lens.fov : ZOOM_FOVS[ZOOM_DEFAULT]
+  const fov = first ? FP_FOV : inPark ? PARK_FOVS[ZOOM_DEFAULT] : lens ? lens.fov : ZOOM_FOVS[ZOOM_DEFAULT]
   const t = Math.tan(((fov / 2) * Math.PI) / 180)
   const nx = (px * r.x + py * r.y + pz * r.z) / (depth * t * aspect)
   const ny = (px * u.x + py * u.y + pz * u.z) / (depth * t)

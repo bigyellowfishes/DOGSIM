@@ -2,6 +2,7 @@ import { Schemas } from '@dcl/sdk/ecs'
 import { isServer, registerMessages } from '@dcl/sdk/network'
 import { Storage } from '@dcl/sdk/server'
 import { PUPS } from './pups'
+import { epochKey, epochReady, currentEpoch } from './epoch'
 
 // Each player's progress, saved in Decentraland's World storage against their wallet so it lasts
 // between visits: the Doggidex, the centre's star rating, your own pet and its daily wish, and the
@@ -22,6 +23,8 @@ export type Profile = {
   dex: Record<string, number>
   /** Centre star rating, 0 to 5 in quarter steps. */
   rating: number
+  /** The best rating the centre has ever had: pup places unlocked by stars stay unlocked. */
+  bestRating?: number
   homed: number
   returned: number
   /** Your own pup, if you've kept one. */
@@ -38,6 +41,8 @@ export type Profile = {
   places?: number
   /** How many pups you'd like at the centre at once (up to your places, and what your stars allow). */
   wantPups?: number
+  /** How far through the welcome tutorial (99: done or skipped). Unset for a new player. */
+  tutorial?: number
   /** Background music on (true, the default) or switched off. */
   music?: boolean
   /** Language: 'pt' (Português) or 'en' (English). */
@@ -68,8 +73,11 @@ const MAX_BYTES = 16000
 async function loadProfile(address: string): Promise<Profile> {
   const p = emptyProfile()
   try {
-    const raw = await Storage.player.get<string>(address, KEY)
+    // each server reset (epoch.ts) reads and writes under its own key, so saves from before it are never seen
+    await epochReady()
+    const raw = await Storage.player.get<string>(address, epochKey(KEY))
     if (raw) return { ...p, ...(JSON.parse(raw) as Partial<Profile>) }
+    if (currentEpoch() > 0) return p
     // earlier saves kept only the Doggidex, under its own key
     const old = await Storage.player.get<string>(address, OLD_KEY)
     if (old) p.dex = JSON.parse(old)
@@ -91,7 +99,8 @@ export function setupSaveServer() {
     try {
       const p = JSON.parse(data.json) as Profile
       if (!p || p.v !== 1 || typeof p.dex !== 'object') return
-      await Storage.player.set(ctx.from, KEY, JSON.stringify(p))
+      await epochReady()
+      await Storage.player.set(ctx.from, epochKey(KEY), JSON.stringify(p))
     } catch (e) {
       console.log('profile save failed', ctx.from, e)
     }
@@ -123,12 +132,14 @@ export function setupSaveClient() {
       const saved = { ...emptyProfile(), ...(JSON.parse(data.json) as Partial<Profile>) }
       for (const k of Object.keys(saved.dex)) profile.dex[k] = Math.max(profile.dex[k] ?? 0, saved.dex[k])
       profile.rating = clampRating(saved.rating + early.rating)
+      profile.bestRating = Math.max(saved.bestRating ?? saved.rating, profile.rating)
       profile.homed = saved.homed + early.homed
       profile.returned = saved.returned + early.returned
       profile.pet = profile.pet ?? saved.pet
       profile.wish = profile.wish ?? saved.wish
       profile.lang = profile.lang ?? saved.lang
       profile.music = profile.music ?? saved.music
+      profile.tutorial = Math.max(profile.tutorial ?? -1, saved.tutorial ?? -1) < 0 ? undefined : Math.max(profile.tutorial ?? -1, saved.tutorial ?? -1)
       profile.coins = (saved.coins ?? 0) + early.coins
       profile.places = Math.max(profile.places ?? 0, saved.places ?? 0) || undefined
       profile.wantPups = profile.wantPups ?? saved.wantPups
@@ -178,10 +189,26 @@ function flush() {
 
 const clampRating = (r: number) => Math.max(0, Math.min(5, Math.round(r * 4) / 4))
 
+/**
+ * Starts this player again as brand new (a server reset, or the admin's "Reset my progress"),
+ * at this tutorial step (0: from the start). The fresh profile is saved.
+ */
+export function resetProfile(tutorial: number | undefined) {
+  const fresh = emptyProfile()
+  for (const k of Object.keys(profile) as (keyof Profile)[]) delete (profile as any)[k]
+  Object.assign(profile, fresh)
+  for (const k of Object.keys(book)) delete book[k]
+  profile.dex = book
+  profile.tutorial = tutorial
+  early = { rating: 0, homed: 0, returned: 0, coins: 0 }
+  markDirty()
+}
+
 /** Moves the centre's star rating (quarter-star steps). Returns the change actually made. */
 export function changeRating(delta: number): number {
   const before = profile.rating
   profile.rating = clampRating(profile.rating + delta)
+  profile.bestRating = Math.max(profile.bestRating ?? before, profile.rating)
   if (!loaded) early.rating += profile.rating - before
   markDirty()
   return profile.rating - before

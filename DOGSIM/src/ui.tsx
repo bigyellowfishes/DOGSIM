@@ -1,3 +1,6 @@
+import { askBoard, board, boardDay, BoardRow, isMe, myHomesToday } from './leaderboard'
+import { adminNote, amIAdmin, sendClearBoard, sendServerReset } from './admin'
+import { adminCoins, adminStar, restartCentre } from './game'
 import { getLang, setLang, t } from './lang'
 import { answerPlaydate, parkHud } from './parkfriends'
 import { book, coins, profile, stampedCount } from './save'
@@ -11,7 +14,7 @@ import ReactEcs, { Label, ReactEcsRenderer, UiEntity } from '@dcl/sdk/react-ecs'
 import { getZoom, isFirstPerson, setZoom, worldToScreen } from './camera'
 import { MAX_HAPPY } from './config'
 import {
-  DOG_ACTIONS,
+  menuActions,
   DogAction,
   devAdoptDog,
   devDespawnDog,
@@ -25,6 +28,8 @@ import {
   keepPup,
   chooseLang,
   kennels,
+  needCards,
+  startNeed,
   buyPlace,
   changeWantPups,
   maxPups,
@@ -33,6 +38,7 @@ import {
   starLimit,
   MAX_KENNELS,
   closeMatch,
+  noSuitableAdopter,
   getMatch,
   markUiPress,
   menuAnchor,
@@ -63,7 +69,7 @@ const ACTION_COLORS: Record<DogAction, string> = {
 // themselves to what's left of the screen.
 
 /** This frame's layout: phone or not, the size multiplier, and the screen and free area in virtual px. */
-let L = { m: false, k: 1, w: 1920, h: 1080, aw: 1920, ah: 1080 }
+let L = { m: false, k: 1, w: 1920, h: 1080, aw: 1920, ah: 1080, il: 0 }
 
 function measure() {
   // phone sizes when it's a phone; the virtual canvas is whatever the renderer picked (it switches
@@ -76,6 +82,7 @@ function measure() {
   let h = vh
   let aw = vw
   let ah = vh
+  let il = 0
   if (c && c.width > 0 && c.height > 0) {
     const s = Math.min(c.width / vw, c.height / vh)
     w = c.width / s
@@ -83,8 +90,10 @@ function measure() {
     const ia = c.interactableArea
     aw = ia ? (c.width - ia.left - ia.right) / s : w
     ah = ia ? (c.height - ia.top - ia.bottom) / s : h
+    il = ia ? ia.left / s : 0
   }
-  L = { m, k: m ? 1.35 : 1, w, h, aw, ah }
+  // il: how much of the screen's left edge the explorer keeps for itself (our layout starts after it)
+  L = { m, k: m ? 1.35 : 1, w, h, aw, ah, il }
 }
 
 /** A size for text or something you tap: a third bigger on phones. */
@@ -96,7 +105,7 @@ function menuSize() {
   const bw = L.m ? 210 : 166
   const bh = L.m ? 54 : 32
   const gap = L.m ? 8 : 4
-  const rows = Math.ceil(DOG_ACTIONS.length / cols)
+  const rows = Math.ceil(menuActions().length / cols)
   const w = cols * bw + (cols + 1) * gap + 16
   // the body, plus the little thought-bubble dots underneath (its bottom sits on the pup's head)
   const body = rows * (bh + gap) + f(24) + 28
@@ -149,6 +158,9 @@ const DevButton = (props: { label: string; key: string; onPress: () => void }) =
     <Label textWrap="nowrap" value={props.label} fontSize={20} color={Color4.White()} />
   </UiEntity>
 )
+
+/** Set true while testing to show the DEV box (bottom right, desktop). */
+const SHOW_DEV = false
 
 const DevMenu = () => (
   <UiEntity
@@ -257,7 +269,7 @@ const ActionMenu = () => {
         <Label textWrap="nowrap" value={t('What shall we do?', 'O que vamos fazer?')} fontSize={f(17)} color={PINK} uiTransform={{ height: f(24) }} />
         {Array.from({ length: ms.rows }, (_, r) => (
           <UiEntity key={'r' + r} uiTransform={{ flexDirection: 'row', justifyContent: 'center' }}>
-            {DOG_ACTIONS.slice(r * ms.cols, (r + 1) * ms.cols).map((action) => (
+            {menuActions().slice(r * ms.cols, (r + 1) * ms.cols).map((action) => (
               <ActionButton key={'a' + action} action={action} needed={needed.includes(action)} />
             ))}
           </UiEntity>
@@ -341,10 +353,22 @@ const PanelBody = () => (
     </UiEntity>
     <UiEntity
       uiTransform={{ height: f(38), margin: { top: f(8) }, padding: { left: f(14), right: f(14) }, borderRadius: f(19), alignSelf: 'center', justifyContent: 'center', alignItems: 'center' }}
+      uiBackground={{ color: Color4.fromHexString('#FFD166') }}
+      onMouseDown={() => {
+        markUiPress()
+        toggleBoard()
+        panelOpen = false
+      }}
+    >
+      <Label textWrap="nowrap" value={t("Today's top", 'Top do dia')} fontSize={f(17)} color={INK} />
+    </UiEntity>
+    <UiEntity
+      uiTransform={{ height: f(38), margin: { top: f(8) }, padding: { left: f(14), right: f(14) }, borderRadius: f(19), alignSelf: 'center', justifyContent: 'center', alignItems: 'center' }}
       uiBackground={{ color: Color4.fromHexString('#FF8FAB') }}
       onMouseDown={() => {
         markUiPress()
         hud.dex = !hud.dex
+        hud.board = false
         panelOpen = false
       }}
     >
@@ -383,6 +407,9 @@ let panelOpen = false
 /** Dev/tests (the UI previewer): open the folded stats panel. */
 export function devOpenPanel() {
   panelOpen = true
+}
+export function devClosePanel() {
+  panelOpen = false
 }
 
 const panelLook = {
@@ -462,8 +489,72 @@ const PupsControl = (props: { b: (n: number) => number }) => {
   )
 }
 
+/**
+ * A card per pup that needs something, down the left of the screen: its face and an icon for each
+ * need. Tap an icon to start that job (you go along to the pup first if it's elsewhere).
+ */
+const NeedCards = () => {
+  const cards = needCards()
+  if (!cards.length) return null
+  const face = f(L.m ? 62 : 66)
+  const icon = f(L.m ? 40 : 44)
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { top: L.m ? f(70) : f(118), left: f(12) }, flexDirection: 'column' }}>
+      {cards.slice(0, 5).map((c) => (
+        <UiEntity
+          key={'n' + c.i}
+          uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { bottom: f(8) }, padding: { left: f(4), right: f(10), top: f(4), bottom: f(4) }, borderRadius: face / 2 + f(4) }}
+          uiBackground={{ color: Color4.create(1, 0.97, 0.98, c.busy ? 0.6 : 0.92) }}
+        >
+          <UiEntity uiTransform={{ flexDirection: 'column', alignItems: 'center', margin: { right: f(6) } }}>
+            <UiEntity
+              uiTransform={{ width: face, height: face }}
+              uiBackground={{ textureMode: 'stretch', texture: { src: `assets/faces/${c.id}.png` } }}
+              onMouseDown={() => {
+                markUiPress()
+                startNeed(c.i, c.needs[0])
+              }}
+            />
+            <Label textWrap="nowrap" value={c.name} fontSize={f(13)} color={INK} uiTransform={{ width: face + f(16), height: f(16) }} />
+          </UiEntity>
+          {c.needs.map((n, k) => (
+            <UiEntity
+              key={'i' + k}
+              uiTransform={{ width: icon, height: icon, margin: { left: f(3), right: f(3), bottom: f(14) } }}
+              uiBackground={{ textureMode: 'stretch', texture: { src: `assets/ui/needs/${n}.png` }, color: Color4.create(1, 1, 1, c.busy ? 0.55 : 1) }}
+              onMouseDown={() => {
+                markUiPress()
+                startNeed(c.i, n)
+              }}
+            />
+          ))}
+        </UiEntity>
+      ))}
+    </UiEntity>
+  )
+}
+
+/** The welcome tutorial's tip: a soft card across the top, under the bar, saying what to do next. */
+const TipBanner = () => {
+  if (!hud.tip) return null
+  const w = L.m ? Math.min(L.aw - f(80) - 580, f(600)) : Math.min(L.aw - f(80), f(820))
+  // desktop: just under the top bar; phones: top right, beside the menu pill (the pup's name tag
+  // has the bottom)
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: L.m ? { top: 10, right: f(80) } : { top: f(104), left: 0 }, width: L.m ? w : '100%', flexDirection: 'row', justifyContent: 'center' }}>
+      <UiEntity
+        uiTransform={{ width: w, minHeight: f(58), flexDirection: 'row', alignItems: 'center', padding: { left: f(14), right: f(18), top: f(8), bottom: f(8) }, borderRadius: f(29), borderWidth: 3, borderColor: Color4.fromHexString('#FF8FAB') }}
+        uiBackground={{ color: Color4.fromHexString('#FFF4F7') }}
+      >
+        <UiEntity uiTransform={{ width: f(40), height: f(40), margin: { right: f(12) } }} uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/ui/needs/Walk.png' } }} />
+        <Label value={hud.tip} fontSize={f(L.m ? 17 : 19)} color={INK} textWrap="wrap" textAlign="middle-left" uiTransform={{ width: w - f(90), minHeight: f(40), height: L.m ? f(48) : undefined }} />
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 /** How wide the desktop top bar is at full size (it shrinks to fit a narrow window). */
-const TOPBAR_W = 1390
+const TOPBAR_W = 1640
 
 /**
  * Desktop: the centre's stats as one bar across the top. Where you are and the star rating, the
@@ -517,7 +608,11 @@ const TopBar = () => {
         <CoinsBadge b={b} />
         {divider('d4')}
         {pill('music', isMusicOn() ? t('Music: on', 'Música: ligada') : t('Music: off', 'Música: desligada'), 150, isMusicOn() ? '#FFB3C6' : '#FFFFFF', INK, toggleMusic)}
-        {pill('dex', `Doggidex ${stampedCount()}/${PUPS.length}`, 156, '#FF8FAB', Color4.White(), () => (hud.dex = !hud.dex))}
+        {pill('board', t("Today's top", 'Top do dia'), 136, '#FFD166', INK, toggleBoard)}
+        {pill('dex', `Doggidex ${stampedCount()}/${PUPS.length}`, 156, '#FF8FAB', Color4.White(), () => {
+          hud.dex = !hud.dex
+          hud.board = false
+        })}
         {divider('d3')}
         {(['pt', 'en'] as const).map((l) => pill('lang' + l, l.toUpperCase(), 50, getLang() === l ? '#FFB3C6' : '#FFFFFF', INK, () => chooseLang(l)))}
       </UiEntity>
@@ -526,11 +621,11 @@ const TopBar = () => {
 }
 
 const Counters = () => {
-  if (hud.dex || hud.match) return null
+  if (hud.dex || hud.board || hud.match) return null
   if (!L.m) return <TopBar />
   // phones: a little pill in the top corner (room and stars); tap it for the full panel. It steps
   // aside while a mini game, the Doggidex or the home cards have the screen.
-  if (hud.mini || hud.dex || hud.match) return null
+  if (hud.mini || hud.dex || hud.board || hud.match) return null
   return (
     <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 12, top: 10 }, flexDirection: 'column', alignItems: 'flex-start' }}>
       <UiEntity
@@ -539,6 +634,8 @@ const Counters = () => {
         onMouseDown={() => {
           markUiPress()
           panelOpen = !panelOpen
+          // (the pup's menu folds away, so the two don't sit on top of each other)
+          if (panelOpen) hud.menu = false
         }}
       >
         <Label textWrap="nowrap" value={hud.room} fontSize={f(18)} color={PINK} uiTransform={{ margin: { right: f(8) } }} />
@@ -566,7 +663,7 @@ const Counters = () => {
 /** The zoom wheel on the right-hand edge: tap a notch to jump there, tap + or −, or press and slide. */
 const ZoomWheel = () => {
   const z = getZoom()
-  if (z.locked || hud.match || hud.dex) return null
+  if (z.locked || hud.match || hud.dex || hud.board) return null
   const notchH = f(L.m ? 30 : 22)
   const btn = (kind: 'plus' | 'minus', to: number, key: string) => (
     <UiEntity
@@ -658,7 +755,7 @@ const RecipeLine = (props: { items: { name: string; done: boolean }[] }) => {
 /** The mini games (bath, lessons, cooking): what step you're on, what to tap, and progress bubbles. */
 const MiniPanel = () => {
   const m = hud.mini
-  if (!m || hud.dex) return null
+  if (!m || hud.dex || hud.board) return null
   const many = (m.buttons?.length ?? 0) > 3
   const dots = Array.from({ length: m.total }, (_, i) => i < m.done)
   return (
@@ -767,6 +864,201 @@ const DexCard = (props: { key: string; n: number; id: string; name: string; c: n
           uiBackground={{ color: Color4.fromHexString('#FF8FAB') }}
         >
           <Label textWrap="nowrap" value={`x${count}`} fontSize={r(L.m ? 17 : 15)} color={Color4.White()} />
+        </UiEntity>
+      ) : null}
+    </UiEntity>
+  )
+}
+
+// ---------------------------------------------------------------- admin tools (admin.ts)
+
+let adminOpen = false
+/** The server reset needs a second tap within a few seconds. */
+let resetArmedAt = -1
+
+/** Dev/previews: opens the admin panel. */
+export function devOpenAdmin() {
+  adminOpen = true
+}
+
+/** A small Admin button in the bottom right corner, for admins only. */
+const AdminButton = () => {
+  if (!amIAdmin() || adminOpen) return null
+  return (
+    <UiEntity
+      uiTransform={{ positionType: 'absolute', position: { bottom: f(L.m ? 12 : 16), right: f(L.m ? 12 : 16) }, height: f(36), padding: { left: f(14), right: f(14) }, borderRadius: f(18), justifyContent: 'center', alignItems: 'center', borderWidth: 2, borderColor: Color4.fromHexString('#6B5A7A') }}
+      uiBackground={{ color: Color4.fromHexString('#3F3550E6') }}
+      onMouseDown={() => {
+        markUiPress()
+        adminOpen = true
+        adminNote.text = ''
+      }}
+    >
+      <Label textWrap="nowrap" value="Admin" fontSize={f(16)} color={Color4.White()} />
+    </UiEntity>
+  )
+}
+
+/** The admin panel: start again (you, or everyone), the leaderboard, and test coins and stars. */
+const AdminPanel = () => {
+  if (!adminOpen || !amIAdmin()) return null
+  const W = f(L.m ? 520 : 440)
+  const now = Date.now()
+  const armed = resetArmedAt > 0 && now - resetArmedAt < 4000
+  const btn = (key: string, label: string, bg: string, go: () => void, ink = Color4.White()) => (
+    <UiEntity
+      key={key}
+      uiTransform={{ width: '100%', height: f(44), margin: { top: f(6) }, borderRadius: f(22), justifyContent: 'center', alignItems: 'center' }}
+      uiBackground={{ color: Color4.fromHexString(bg) }}
+      onMouseDown={() => {
+        markUiPress()
+        go()
+      }}
+    >
+      <Label textWrap="nowrap" value={label} fontSize={f(17)} color={ink} />
+    </UiEntity>
+  )
+  return (
+    <UiEntity
+      uiTransform={{ positionType: 'absolute', position: { bottom: f(L.m ? 12 : 16), right: f(L.m ? 12 : 16) }, width: W, flexDirection: 'column', alignItems: 'center', padding: f(16), borderRadius: f(24), borderWidth: 3, borderColor: Color4.fromHexString('#6B5A7A') }}
+      uiBackground={{ color: Color4.fromHexString('#2E2640F2') }}
+      onMouseDown={() => markUiPress()}
+    >
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Label textWrap="nowrap" value="Admin" fontSize={f(22)} color={Color4.White()} textAlign="middle-left" uiTransform={{ height: f(30) }} />
+        <UiEntity
+          uiTransform={{ height: f(32), padding: { left: f(12), right: f(12) }, borderRadius: f(16), justifyContent: 'center', alignItems: 'center' }}
+          uiBackground={{ color: Color4.fromHexString('#5B4E70') }}
+          onMouseDown={() => {
+            markUiPress()
+            adminOpen = false
+            resetArmedAt = -1
+          }}
+        >
+          <Label textWrap="nowrap" value="Close" fontSize={f(15)} color={Color4.White()} />
+        </UiEntity>
+      </UiEntity>
+      <Label textWrap="nowrap" value="Just you" fontSize={f(14)} color={Color4.fromHexString('#BBAFD0')} textAlign="middle-left" uiTransform={{ width: '100%', height: f(22), margin: { top: f(8) } }} />
+      {btn('tut', 'Play the tutorial again', '#7A5FD0', () => {
+        restartCentre('tutorial')
+        adminNote.text = 'Tutorial started.'
+      })}
+      {btn('me', 'Reset my progress', '#B0558C', () => {
+        restartCentre('fresh')
+        adminNote.text = 'Your progress was reset.'
+      })}
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between' }}>
+        <UiEntity uiTransform={{ width: '48%' }}>{btn('coins', '+500 coins', '#4C8C6A', () => adminCoins(500))}</UiEntity>
+        <UiEntity uiTransform={{ width: '48%' }}>{btn('star', '+1 star', '#4C8C6A', () => adminStar(1))}</UiEntity>
+      </UiEntity>
+      <Label textWrap="nowrap" value="Everyone (the server)" fontSize={f(14)} color={Color4.fromHexString('#BBAFD0')} textAlign="middle-left" uiTransform={{ width: '100%', height: f(22), margin: { top: f(10) } }} />
+      {btn('board', "Clear today's leaderboard", '#5B4E70', () => sendClearBoard())}
+      {btn('reset', armed ? 'Tap again to reset EVERYONE' : 'Reset the server', armed ? '#E04050' : '#8C2F3C', () => {
+        if (armed) {
+          resetArmedAt = -1
+          sendServerReset()
+        } else resetArmedAt = Date.now()
+      })}
+      {adminNote.text ? <Label value={adminNote.text} fontSize={f(14)} color={Color4.fromHexString('#FFD6E0')} textWrap="wrap" uiTransform={{ width: '100%', height: f(40), margin: { top: f(8) } }} /> : null}
+    </UiEntity>
+  )
+}
+
+/** Opens or closes the daily leaderboard (and asks for the latest when opening). */
+function toggleBoard() {
+  hud.board = !hud.board
+  if (hud.board) {
+    hud.dex = false
+    askBoard()
+  }
+}
+
+const MEDALS = ['#FFC93C', '#C9CED6', '#E0A46B']
+
+/** The daily leaderboard: today's top pup finders, with your own place. */
+const BoardPanel = () => {
+  const W = f(L.m ? 620 : 600)
+  const b = board && board.day === boardDay() ? board : null
+  const rows = b ? b.top : []
+  const youOnTop = rows.some(isMe)
+  // rows shrink to fit a short screen (phones): heading, up to ten rows and your own row
+  const lines = Math.max(1, rows.length) + (youOnTop ? 0 : 1)
+  const rowH = Math.max(26, Math.min(f(42), Math.floor((L.ah - f(150)) / lines) - 4))
+  const fs = Math.round(rowH * 0.45)
+  const H = f(110) + lines * (rowH + 4) + f(20)
+  const row = (r: BoardRow, key: string) => {
+    const me = isMe(r)
+    return (
+      <UiEntity
+        key={key}
+        uiTransform={{ width: '100%', height: rowH, flexDirection: 'row', alignItems: 'center', padding: { left: f(10), right: f(16) }, margin: { top: 2, bottom: 2 }, borderRadius: rowH / 2 }}
+        uiBackground={{ color: Color4.fromHexString(me ? '#FFD6E0' : '#FFFFFF') }}
+      >
+        <UiEntity uiTransform={{ width: rowH - 10, height: rowH - 10, borderRadius: (rowH - 10) / 2, justifyContent: 'center', alignItems: 'center', margin: { right: f(12) } }} uiBackground={{ color: Color4.fromHexString(MEDALS[r.rank - 1] ?? '#F4ECF0') }}>
+          <Label textWrap="nowrap" value={String(r.rank)} fontSize={Math.round(fs * 0.85)} color={INK} />
+        </UiEntity>
+        <Label textWrap="nowrap" value={(r.name || t('Guest', 'Visitante')) + (me ? t(' (you)', ' (você)') : '')} fontSize={fs} color={INK} textAlign="middle-left" uiTransform={{ width: W - f(44) - f(26) - (rowH - 10) - f(12) - f(130), height: rowH }} />
+        <Label textWrap="nowrap" value={r.homes === 1 ? t('1 home', '1 lar') : t(`${r.homes} homes`, `${r.homes} lares`)} fontSize={fs} color={PINK} textAlign="middle-right" uiTransform={{ width: f(120), height: rowH }} />
+      </UiEntity>
+    )
+  }
+  const mineToday = myHomesToday()
+  return (
+    <UiEntity
+      uiTransform={{
+        positionType: 'absolute',
+        position: { left: '50%', top: '50%' },
+        margin: { left: -W / 2, top: -H / 2 },
+        width: W,
+        flexDirection: 'column',
+        alignItems: 'center',
+        padding: { left: f(22), right: f(22), top: f(16), bottom: f(18) },
+        borderRadius: f(34),
+        borderWidth: 6,
+        borderColor: Color4.fromHexString('#FFD166')
+      }}
+      uiBackground={{ color: Color4.fromHexString('#FFFBEFF5') }}
+      onMouseDown={() => markUiPress()}
+    >
+      <UiEntity uiTransform={{ width: '100%', height: f(60), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <UiEntity uiTransform={{ flexDirection: 'column' }}>
+          <Label textWrap="nowrap" value={t("Today's top homes", 'Mais lares hoje')} fontSize={f(30)} color={INK} textAlign="middle-left" uiTransform={{ height: f(36) }} />
+          <Label textWrap="nowrap" value={t('Pups found a forever home today. A new board every day!', 'Filhotes que acharam um lar hoje. Um quadro novo todo dia!')} fontSize={f(15)} color={PINK} textAlign="middle-left" uiTransform={{ height: f(20) }} />
+        </UiEntity>
+        <UiEntity
+          uiTransform={{ width: f(100), height: f(42), borderRadius: f(21), justifyContent: 'center', alignItems: 'center' }}
+          uiBackground={{ color: Color4.fromHexString('#FFD166') }}
+          onMouseDown={() => {
+            markUiPress()
+            hud.board = false
+          }}
+        >
+          <Label textWrap="nowrap" value={t('Close', 'Fechar')} fontSize={f(17)} color={INK} />
+        </UiEntity>
+      </UiEntity>
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: f(10) } }}>
+        {!b ? (
+          <Label textWrap="nowrap" value={t('Fetching the board...', 'Buscando o quadro...')} fontSize={f(18)} color={INK} uiTransform={{ height: rowH, alignSelf: 'center' }} />
+        ) : rows.length === 0 ? (
+          <Label textWrap="nowrap" value={t('No homes found yet today. Be the first!', 'Nenhum lar encontrado hoje ainda. Seja o primeiro!')} fontSize={f(18)} color={INK} uiTransform={{ height: rowH, alignSelf: 'center' }} />
+        ) : (
+          rows.map((r, i) => row(r, 'r' + i))
+        )}
+      </UiEntity>
+      {b && !youOnTop ? (
+        <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: f(8) } }}>
+          <UiEntity uiTransform={{ width: '100%', height: 2, margin: { bottom: f(6) } }} uiBackground={{ color: Color4.fromHexString('#FFD166') }} />
+          {b.you ? (
+            row(b.you, 'you')
+          ) : (
+            <Label
+              textWrap="nowrap"
+              value={mineToday ? t(`You: ${mineToday} today`, `Você: ${mineToday} hoje`) : t('Find a pup a home to get on the board!', 'Encontre um lar para um filhote e entre no quadro!')}
+              fontSize={f(17)}
+              color={INK}
+              uiTransform={{ height: rowH, alignSelf: 'center' }}
+            />
+          )}
         </UiEntity>
       ) : null}
     </UiEntity>
@@ -931,8 +1223,7 @@ const PlayAsk = () => {
 const Happiness = () => (
   <UiEntity
     uiTransform={{
-      // along the bottom on desktop; at the top on phones, where the pups by the front would be hidden
-      ...(L.m ? { positionType: 'absolute' as const, position: { top: 10, right: f(80) } } : {}),
+      // along the bottom (phones too, where it's easy to read at a glance)
       flexDirection: 'row',
       alignItems: 'center',
       padding: { top: 8, bottom: 8, left: f(28), right: f(28) },
@@ -1075,17 +1366,175 @@ const YouCard = (props: { pup: string; userId: string }) => (
   </UiEntity>
 )
 
+/** Phones: which card of the home choice is showing (owners first, then your own card). */
+let phoneCard = 0
+let phoneCardsFor = ''
+
+/**
+ * Phones: the home choice one family at a time, laid out across the screen (portrait and who they
+ * are, what home is like, then what they want and the button), big enough to read on a phone.
+ * Arrows (or the dots) flip between them.
+ */
+const PhoneMatch = () => {
+  const m = getMatch()
+  const pages = m.owners.length + (m.keep.can ? 1 : 0)
+  // a fresh set of families starts at the first one
+  const sig = m.owners.map((o) => o.name).join('|')
+  if (sig !== phoneCardsFor) {
+    phoneCardsFor = sig
+    phoneCard = 0
+  }
+  phoneCard = Math.max(0, Math.min(pages - 1, phoneCard))
+  const W = Math.min(L.aw - 20, 1500)
+  const H = Math.min(L.ah - 16, 700)
+  const cardW = W - 2 * 84
+  const cardH = H - 190
+  const o = phoneCard < m.owners.length ? m.owners[phoneCard] : null
+  const accent = Color4.fromHexString(o ? o.accent : '#FFD166')
+  const arrow = (dir: -1 | 1) => {
+    const on = phoneCard + dir >= 0 && phoneCard + dir < pages
+    return (
+      <UiEntity
+        key={'arrow' + dir}
+        uiTransform={{ width: 64, height: 120, margin: { left: 10, right: 10 }, borderRadius: 32, justifyContent: 'center', alignItems: 'center' }}
+        uiBackground={{ color: Color4.fromHexString(on ? '#FFB3C6' : '#F4ECF0') }}
+        onMouseDown={() => {
+          markUiPress()
+          if (on) phoneCard += dir
+        }}
+      >
+        <Label textWrap="nowrap" value={dir < 0 ? '<' : '>'} fontSize={44} color={on ? INK : Color4.fromHexString('#D9C8D3')} />
+      </UiEntity>
+    )
+  }
+  const stat = (st: { label: string; value: number }, k: number) => {
+    const n = Math.max(0, Math.min(5, Math.round(st.value / 20)))
+    return (
+      <UiEntity key={'s' + k} uiTransform={{ width: 380, height: 44, flexDirection: 'row', alignItems: 'center' }}>
+        <Label textWrap="nowrap" value={st.label} fontSize={24} color={n <= 1 ? Color4.fromHexString('#B9A8B9') : INK} textAlign="middle-left" uiTransform={{ width: 160, height: 40 }} />
+        {[0, 1, 2, 3, 4].map((i) => (
+          <UiEntity
+            key={'p' + i}
+            uiTransform={{ width: 28, height: 28, borderRadius: 14, margin: { left: 4, right: 4 }, borderWidth: 3, borderColor: i < n ? accent : Color4.fromHexString('#EADCE5') }}
+            uiBackground={{ color: i < n ? accent : Color4.White() }}
+          />
+        ))}
+      </UiEntity>
+    )
+  }
+  const bigButton = (label: string, w: number, bg: string, go: () => void, key: string, border?: string, ink = INK) => (
+    <UiEntity
+      key={key}
+      uiTransform={{ width: w, height: 60, borderRadius: 30, justifyContent: 'center', alignItems: 'center', margin: { left: 8, right: 8 }, ...(border ? { borderWidth: 3, borderColor: Color4.fromHexString(border) } : {}) }}
+      uiBackground={{ color: Color4.fromHexString(bg) }}
+      onMouseDown={() => {
+        markUiPress()
+        go()
+      }}
+    >
+      <Label textWrap="nowrap" value={label} fontSize={26} color={ink} />
+    </UiEntity>
+  )
+  const colW = (cardW - 100) / 3
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' }}>
+      <UiEntity
+        uiTransform={{ width: W, height: H, flexDirection: 'column', alignItems: 'center', padding: { top: 10, bottom: 10 }, borderRadius: 34, borderWidth: 4, borderColor: Color4.fromHexString('#FFB3C6') }}
+        uiBackground={{ color: SOFT }}
+        onMouseDown={() => markUiPress()}
+      >
+        {/* who's going home, and what they're like */}
+        <UiEntity uiTransform={{ height: 56, flexDirection: 'row', alignItems: 'center' }}>
+          <Label textWrap="nowrap" value={t(`Who should take ${m.pup} home?`, `Quem vai levar ${m.pup} para casa?`)} fontSize={32} color={INK} uiTransform={{ height: 48, margin: { right: 16 } }} />
+          {m.traitList.map((x, k) => (
+            <UiEntity key={'t' + k} uiTransform={{ height: 44, padding: { left: 16, right: 16 }, margin: { left: 4, right: 4 }, borderRadius: 22, justifyContent: 'center', alignItems: 'center' }} uiBackground={{ color: Color4.fromHexString('#FFB3C6') }}>
+              <Label textWrap="nowrap" value={x} fontSize={24} color={INK} />
+            </UiEntity>
+          ))}
+        </UiEntity>
+        {/* one card at a time, with arrows */}
+        <UiEntity uiTransform={{ width: '100%', height: cardH, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', margin: { top: 6 } }}>
+          {arrow(-1)}
+          {o ? (
+            <UiEntity uiTransform={{ width: cardW, height: cardH, flexDirection: 'row', padding: 16, borderRadius: 28, borderWidth: 4, borderColor: accent }} uiBackground={{ color: Color4.White() }}>
+              {/* who they are */}
+              <UiEntity uiTransform={{ width: colW, height: '100%', flexDirection: 'column', alignItems: 'center' }}>
+                <UiEntity uiTransform={{ width: Math.min(colW - 20, 230), height: Math.min(cardH - 190, 200), borderRadius: 18, overflow: 'hidden' }} uiBackground={{ color: Color4.fromHexString('#FFE3EC') }}>
+                  <UiEntity uiTransform={{ width: '100%', height: '100%' }} uiBackground={{ textureMode: 'stretch', texture: { src: o.portrait } }} />
+                </UiEntity>
+                <Label textWrap="nowrap" value={o.name} fontSize={34} color={INK} uiTransform={{ height: 44, margin: { top: 6 } }} />
+                <UiEntity uiTransform={{ height: 34, padding: { left: 14, right: 14 }, borderRadius: 17, justifyContent: 'center' }} uiBackground={{ color: accent }}>
+                  <Label textWrap="nowrap" value={o.kind} fontSize={21} color={INK} />
+                </UiEntity>
+                <Label value={o.home} fontSize={21} color={PINK} textWrap="wrap" uiTransform={{ width: colW - 10, height: 60, margin: { top: 6 } }} />
+              </UiEntity>
+              {/* what home is like */}
+              <UiEntity uiTransform={{ width: colW + 20, height: '100%', flexDirection: 'column', alignItems: 'center', margin: { left: 10, right: 10 } }}>
+                <Label textWrap="nowrap" value={t('Life at home', 'Como é a casa')} fontSize={22} color={PINK} uiTransform={{ height: 34 }} />
+                {o.stats.map((st, k) => stat(st, k))}
+              </UiEntity>
+              {/* what they're hoping for, the pup they're not right for, and the choice */}
+              <UiEntity uiTransform={{ width: colW, height: '100%', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Label value={`"${o.wish}"`} fontSize={24} color={INK} textWrap="wrap" uiTransform={{ width: colW - 10, height: 120 }} />
+                <UiEntity uiTransform={{ width: colW - 10, minHeight: 90, flexDirection: 'row', alignItems: 'center', padding: { left: 14, right: 14, top: 8, bottom: 8 }, borderRadius: 16 }} uiBackground={{ color: Color4.fromHexString('#FFE8EB') }}>
+                  <UiEntity uiTransform={{ width: 28, height: 28, margin: { right: 10 } }} uiBackground={{ textureMode: 'stretch', texture: { src: 'assets/ui/cross.png' } }} />
+                  <Label value={t(`Not for: ${o.notFor}`, `Não combina: ${o.notFor}`)} fontSize={21} color={Color4.fromHexString('#B23A4B')} textAlign="middle-left" textWrap="wrap" uiTransform={{ width: colW - 70, height: 74 }} />
+                </UiEntity>
+                {bigButton(t(`Choose ${o.name}`, `Escolher ${o.name}`), colW - 10, o.accent, () => chooseOwner(phoneCard), 'choose')}
+              </UiEntity>
+            </UiEntity>
+          ) : (
+            <UiEntity uiTransform={{ width: cardW, height: cardH, flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: 28, borderWidth: 4, borderColor: accent }} uiBackground={{ color: Color4.fromHexString('#FFFBEF') }}>
+              <UiEntity uiTransform={{ width: Math.min(cardH - 40, 300), height: Math.min(cardH - 40, 300), borderRadius: 18, margin: { left: 20, right: 30 } }} uiBackground={{ color: Color4.fromHexString('#FFF1C9') }}>
+                {m.keep.userId ? <UiEntity uiTransform={{ width: '100%', height: '100%' }} uiBackground={{ textureMode: 'stretch', avatarTexture: { userId: m.keep.userId } }} /> : null}
+              </UiEntity>
+              <UiEntity uiTransform={{ flexDirection: 'column', alignItems: 'flex-start', width: cardW - Math.min(cardH - 40, 300) - 100 }}>
+                <Label textWrap="nowrap" value={t('You!', 'Você!')} fontSize={40} color={INK} uiTransform={{ height: 52 }} />
+                <Label value={t(`Keep ${m.pup} as your own pup. They'll follow you everywhere, and be here next time you visit.`, `Fique com ${m.pup} para você. Vai te seguir para todo lado e estará aqui na próxima visita.`)} fontSize={26} color={INK} textAlign="top-left" textWrap="wrap" uiTransform={{ width: cardW - Math.min(cardH - 40, 300) - 110, height: 110 }} />
+                {bigButton(t(`Keep ${m.pup}`, `Ficar com ${m.pup}`), 340, '#FFD166', () => keepPup(), 'keep')}
+              </UiEntity>
+            </UiEntity>
+          )}
+          {arrow(1)}
+        </UiEntity>
+        {/* where you are in the cards: a dot each (tap one to jump to it) */}
+        <UiEntity uiTransform={{ height: 34, flexDirection: 'row', alignItems: 'center', margin: { top: 8 } }}>
+          {Array.from({ length: pages }, (_, i) => (
+            <UiEntity
+              key={'d' + i}
+              uiTransform={{ width: i === phoneCard ? 40 : 22, height: 22, borderRadius: 11, margin: { left: 6, right: 6 } }}
+              uiBackground={{ color: Color4.fromHexString(i === phoneCard ? '#FF8FAB' : '#F2D6E0') }}
+              onMouseDown={() => {
+                markUiPress()
+                phoneCard = i
+              }}
+            />
+          ))}
+        </UiEntity>
+        <UiEntity uiTransform={{ flexDirection: 'row', justifyContent: 'center', margin: { top: 8 } }}>
+          {bigButton(t('No suitable adopter', 'Nenhum adotante ideal'), 380, '#FFE8EB', noSuitableAdopter, 'nosuit', '#E25562', Color4.fromHexString('#B23A4B'))}
+          {bigButton(t('Not yet', 'Ainda não'), 220, '#FFFFFF', closeMatch, 'notyet')}
+        </UiEntity>
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 const MatchPanel = () => {
+  if (L.m) return <PhoneMatch />
   const m = getMatch()
   // the cards keep their layout and scale together to fit the free area (a touch bigger on phones)
   mq = Math.max(0.5, Math.min(L.m ? 1.1 : 1, (L.aw - 24) / (m.keep.can ? 1390 : 1140), (L.ah - 30) / 580))
+  // Centred on the screen (not just our part of it), unless that would tuck it under the explorer's
+  // own panels on the left; and centred top to bottom. The holder lets taps through round it.
+  const pw = q(m.keep.can ? 1390 : 1140)
+  const left = Math.max(12, L.w / 2 - L.il - pw / 2)
   return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start' }}>
     <UiEntity
       uiTransform={{
-        positionType: 'absolute',
-        position: { left: '50%', bottom: q(20) },
-        margin: { left: -q(m.keep.can ? 1390 : 1140) / 2 },
-        width: q(m.keep.can ? 1390 : 1140),
+        margin: { left },
+        width: pw,
         flexDirection: 'column',
         alignItems: 'center',
         padding: { top: q(10), bottom: q(12) },
@@ -1110,16 +1559,30 @@ const MatchPanel = () => {
         ))}
         {m.keep.can ? <YouCard pup={m.pup} userId={m.keep.userId} /> : null}
       </UiEntity>
-      <UiEntity
-        uiTransform={{ width: q(160), height: q(36), borderRadius: q(18), justifyContent: 'center', alignItems: 'center', margin: { top: q(10) } }}
-        uiBackground={{ color: Color4.White() }}
-        onMouseDown={() => {
-          markUiPress()
-          closeMatch()
-        }}
-      >
-        <Label textWrap="nowrap" value={t('Not yet', 'Ainda não')} fontSize={q(19)} color={INK} />
+      <UiEntity uiTransform={{ flexDirection: 'row', justifyContent: 'center', margin: { top: q(10) } }}>
+        {/* none of them is right: new families come in their place */}
+        <UiEntity
+          uiTransform={{ width: q(250), height: q(36), borderRadius: q(18), justifyContent: 'center', alignItems: 'center', margin: { left: q(6), right: q(6) }, borderWidth: 2, borderColor: Color4.fromHexString('#E25562') }}
+          uiBackground={{ color: Color4.fromHexString('#FFE8EB') }}
+          onMouseDown={() => {
+            markUiPress()
+            noSuitableAdopter()
+          }}
+        >
+          <Label textWrap="nowrap" value={t('No suitable adopter', 'Nenhum adotante ideal')} fontSize={q(17)} color={Color4.fromHexString('#B23A4B')} uiTransform={{ width: q(240), height: q(30) }} />
+        </UiEntity>
+        <UiEntity
+          uiTransform={{ width: q(160), height: q(36), borderRadius: q(18), justifyContent: 'center', alignItems: 'center', margin: { left: q(6), right: q(6) } }}
+          uiBackground={{ color: Color4.White() }}
+          onMouseDown={() => {
+            markUiPress()
+            closeMatch()
+          }}
+        >
+          <Label textWrap="nowrap" value={t('Not yet', 'Ainda não')} fontSize={q(19)} color={INK} />
+        </UiEntity>
       </UiEntity>
+    </UiEntity>
     </UiEntity>
   )
 }
@@ -1130,6 +1593,8 @@ const inMiniGame = () => !!hud.mini || isFirstPerson()
 /** The HUD, inside the part of the screen the explorer's own UI leaves free. */
 export const uiMenu = () => {
   measure()
+  // tapping a pup while the phone panel is open: its menu takes over
+  if (hud.menu && panelOpen) panelOpen = false
   const mini = inMiniGame()
   return (
     <UiEntity
@@ -1143,14 +1608,20 @@ export const uiMenu = () => {
       }}
     >
       {mini ? null : <Counters />}
-      {hud.selected && !hud.match && !hud.dex && !mini ? <Happiness /> : null}
+      {mini || hud.dex || hud.board || hud.match || (L.m && panelOpen) ? null : <NeedCards />}
+      {mini || hud.dex || hud.board || (L.m && panelOpen) ? null : <TipBanner />}
+      {hud.selected && !hud.match && !hud.dex && !hud.board && !mini ? <Happiness /> : null}
       {hud.match ? <MatchPanel /> : null}
       <MiniPanel />
       {mini ? null : <ZoomWheel />}
       <StampToast />
       {mini ? null : <PlayAsk />}
       {hud.dex ? <DexBook /> : null}
-      {L.m || hud.match || hud.dex || mini ? null : <DevMenu />}
+      {hud.board && !hud.dex ? <BoardPanel /> : null}
+      {mini || hud.match ? null : <AdminButton />}
+      <AdminPanel />
+      {/* the DEV box (Spawn dog, Despawn dog, Adopt now) is for testing only: not shown to players */}
+      {SHOW_DEV && !L.m && !hud.match && !hud.dex && !hud.board && !mini ? <DevMenu /> : null}
     </UiEntity>
   )
 }
@@ -1160,7 +1631,7 @@ export const uiOverlay = () => {
   measure()
   return (
     <UiEntity uiTransform={{ width: '100%', height: '100%' }}>
-      {hud.menu && isDogShown() && !hud.dex && !hud.match && !inMiniGame() ? <ActionMenu /> : null}
+      {hud.menu && isDogShown() && !hud.dex && !hud.board && !hud.match && !inMiniGame() ? <ActionMenu /> : null}
     </UiEntity>
   )
 }

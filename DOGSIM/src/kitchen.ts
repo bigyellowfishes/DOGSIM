@@ -39,6 +39,12 @@ export const COOK_LOOK = { ...at(0, -0.3), y: F + 0.3 }
 export const FOOD_BOWL = { x: 6.9, z: 10.15 }
 export const WATER_BOWL = { x: 7.3, z: 10.15 }
 export const CARER_AT_BOWL = { x: 7.45, z: 9.7 }
+/**
+ * Spare bowls, only out while a second pup eats or drinks at the same time: a full food bowl just
+ * past the water bowl, and a water bowl just before the food bowl (towards the open edge).
+ */
+export const SPARE_FOOD_BOWL = { x: 7.7, z: 10.15 }
+export const SPARE_WATER_BOWL = { x: 6.5, z: 10.15 }
 
 /** The island (as a row of squares along its diagonal) and the bowls, to walk round. */
 export const KITCHEN_OBSTACLES: Rect[] = [
@@ -93,6 +99,7 @@ let fill: Entity
 let stewLevel = 0 // 0 = empty pot, 1 = full
 let spin = 0 // seconds of stirring left
 let spoonA = 0
+let spoonLean = 45
 /** How far from the middle of the pot the spoon's bowl can go (the pot's inside is 7.8 cm). */
 const SPOON_REACH = 0.05
 /** How far the handle leans out of upright towards you (degrees). */
@@ -251,9 +258,9 @@ export function kitchenSystem(dt: number) {
     setScale(stew, 1, 1, 1)
     setPos(stew, POT.x, TOP + 0.03 + stewLevel * 0.045, POT.z)
   }
-  // The spoon: its bowl down in the stew, the handle leaning up out of the pot towards you (so you
-  // see it from the hob). It follows your hand round the pot while you stir; otherwise it rests at
-  // the back, and whirls round after a good stir.
+  // The spoon: its bowl down in the pot, the handle leaning up and away from you. It follows your
+  // hand round the pot while you stir; otherwise it rests against the rim, and whirls round after a
+  // good stir.
   if (spin > 0) spin -= dt
   const surface = TOP + 0.03 + stewLevel * 0.045
   const tipY = Math.max(TOP + 0.02, surface - 0.022)
@@ -267,17 +274,20 @@ export function kitchenSystem(dt: number) {
     spoonA = (ang * 180) / Math.PI
   } else {
     spoonA += dt * (spin > 0 ? 540 : stewLevel > 0 ? 25 : 0)
-    // at rest it sits at the back of the pot (away from you); a stir sends it round
-    if (spin <= 0 && stewLevel === 0) spoonA = (Math.atan2(POT.x - CARER_AT_HOB.x, POT.z - CARER_AT_HOB.z) * 180) / Math.PI
+    // at rest its bowl sits on your side of the pot, the handle across it to the far rim; a stir sends it round
+    if (spin <= 0 && stewLevel === 0) spoonA = (Math.atan2(CARER_AT_HOB.x - POT.x, CARER_AT_HOB.z - POT.z) * 180) / Math.PI
     ang = (spoonA * Math.PI) / 180
-    rr = SPOON_REACH * 0.8
+    rr = SPOON_REACH * 1.1
   }
   setPos(spoon, POT.x + Math.sin(ang) * rr, tipY, POT.z + Math.cos(ang) * rr)
-  // lean the handle towards the hob, a little less when the bowl is on the near side (so the
-  // handle clears the rim)
   const toYou = Math.atan2(CARER_AT_HOB.x - POT.x, CARER_AT_HOB.z - POT.z)
   const near = Math.cos(ang - toYou) // 1: bowl on your side of the pot, -1: the far side
-  setRot(spoon, -(SPOON_LEAN - near * 8), (toYou * 180) / Math.PI, 0)
+  // The handle leans away from you, over the far side. In your hand it stands fairly upright; let
+  // go, it rests against the rim: well over when the bowl is on your side (the handle lies across
+  // the pot to the far rim), less when the bowl is at the back (so the handle clears that rim).
+  const leanTo = stirAtP ? SPOON_LEAN + near * 8 : 30 + near * 15
+  spoonLean += (leanTo - spoonLean) * Math.min(1, dt * 8)
+  setRot(spoon, -spoonLean, (toYou * 180) / Math.PI, 0)
 
   // the food on the board: whole, chopped into a pile, or in your hand on its way to the pot
   knifeT = Math.min(1, knifeT + dt / 0.22)

@@ -141,7 +141,7 @@ type RoomStyle = { name: string; wall: string; door: string; doorTrim: string; a
 
 const STYLES: RoomStyle[] = [
   { get name() { return t('Main Room', 'Sala Principal') }, wall: 'assets/textures/wall.png', door: '#A8E6CF', doorTrim: '#7CCFB3', arrow: 'main', windows: true },
-  { get name() { return t('Bathroom', 'Banheiro') }, wall: 'assets/textures/tiles.png', door: '#9EDCF0', doorTrim: '#6EC4E0', arrow: 'bath' },
+  { get name() { return t('Bathroom', 'Banheiro') }, wall: 'assets/textures/bath_wall.png', door: '#9EDCF0', doorTrim: '#6EC4E0', arrow: 'bath' },
   { get name() { return t('Puppy School', 'Escolinha') }, wall: 'assets/textures/wall.png', door: '#FFD6A5', doorTrim: '#F7B98B', arrow: 'school' },
   { get name() { return t('Agility Course', 'Pista de Agility') }, wall: 'assets/textures/wall.png', door: '#CDB8F2', doorTrim: '#B39DE6', arrow: 'agility' }
 ]
@@ -189,16 +189,17 @@ function setupStage() {
   // Flat, unlit backdrop under the diorama. The camera always looks down, so this fills the view
   // and hides the ground and anything below it.
   const backdrop = engine.addEntity()
-  Transform.create(backdrop, { position: Vector3.create(8, BACKDROP_Y, 8), scale: Vector3.create(15.9, 0.05, 15.9) })
+  // (the scene is 3 x 3 parcels round the building's parcel, so the camera has room to pull back)
+  Transform.create(backdrop, { position: Vector3.create(8, BACKDROP_Y, 8), scale: Vector3.create(47.9, 0.05, 47.9) })
   MeshRenderer.setBox(backdrop)
   Material.setBasicMaterial(backdrop, { diffuseColor: Color4.fromHexString(BACKDROP_COLOR) })
 
   // Backdrop walls round the parcel edge, so zooming out or orbiting never shows the world outside.
   for (const [x, z, sx, sz] of [
-    [0.05, 8, 0.05, 15.9],
-    [15.95, 8, 0.05, 15.9],
-    [8, 0.05, 15.9, 0.05],
-    [8, 15.95, 15.9, 0.05]
+    [-15.95, 8, 0.05, 47.9],
+    [31.95, 8, 0.05, 47.9],
+    [8, -15.95, 47.9, 0.05],
+    [8, 31.95, 47.9, 0.05]
   ]) {
     const side = engine.addEntity()
     Transform.create(side, { position: Vector3.create(x, 8.2, z), scale: Vector3.create(sx, 11.6, sz) })
@@ -211,12 +212,12 @@ function setupStage() {
   Transform.create(ground, { position: Vector3.create(8, -0.05, 8), scale: Vector3.create(15.9, 0.1, 15.9) })
   MeshCollider.setBox(ground)
 
-  // The player is the little vet in the room, so hide real avatars.
+  // The player is the little vet in the room, so hide real avatars, and everyone's name tags.
   const hide = engine.addEntity()
   Transform.create(hide, { position: Vector3.create(8, 5, 8) })
   AvatarModifierArea.create(hide, {
-    area: Vector3.create(16, 12, 16),
-    modifiers: [AvatarModifierType.AMT_HIDE_AVATARS],
+    area: Vector3.create(48, 24, 48),
+    modifiers: [AvatarModifierType.AMT_HIDE_AVATARS, AvatarModifierType.AMT_HIDE_NAMETAGS],
     excludeIds: []
   })
 }
@@ -257,7 +258,7 @@ function buildShell(style: RoomStyle, root: Entity, S: number): Room {
   } else {
     // Plain wall boxes in the paper's base colour, papered on the room side. The pattern repeats at
     // its drawn size and both walls start it from the back corner, so it meets there.
-    const base = style.wall.includes('tiles') ? '#D7F2FA' : '#FFD3DF'
+    const base = style.wall.includes('bath') ? '#AEDFEC' : '#FFD3DF'
     part(room.wallZ, 'box', [c, F + WALL_HEIGHT / 2, B + T / 2], [S + T, WALL_HEIGHT, T], base, [0, 0, 0], 0.35)
     part(room.wallX, 'box', [B + T / 2, F + WALL_HEIGHT / 2, c], [S, WALL_HEIGHT, T], base, [0, 90, 0], 0.28)
     paperWall(room.wallZ, 'x', B - 0.003, A, B, F, F + WALL_HEIGHT, B, F, style.wall, 0.35, wallTile(style.wall, WALL_HEIGHT))
@@ -278,11 +279,11 @@ function buildShell(style: RoomStyle, root: Entity, S: number): Room {
  */
 function buildExitArrows(style: RoomStyle) {
   for (const [x, z, yaw] of [
-    [A + 0.12, 8, 90],
-    [8, A + 0.12, 0]
+    [A + 0.17, 8, 90],
+    [8, A + 0.17, 0]
   ]) {
     // a centimetre up, so they sit on top of tiled or rug-covered floors instead of fighting them
-    model(undefined, `arrow_${style.arrow}.glb`, [x, F + 0.01, z], [0, yaw, 0])
+    floorArrows.push(model(undefined, `arrow_${style.arrow}.glb`, [x, F + 0.01, z], [0, yaw, 0]))
   }
 }
 
@@ -291,11 +292,16 @@ function buildExitArrows(style: RoomStyle) {
  * step on it to go up to the park.
  */
 function buildUpArrow() {
-  const cx = (UP_TILE.x0 + UP_TILE.x1) / 2
-  const cz = (UP_TILE.z0 + UP_TILE.z1) / 2
+  // nudged in a touch so the turned pad's corner stays clear of the floor edge
+  const cx = (UP_TILE.x0 + UP_TILE.x1) / 2 + 0.03
+  const cz = (UP_TILE.z0 + UP_TILE.z1) / 2 + 0.03
   // The chevrons point along local -Z; turned 45 degrees they point at the building centre.
-  model(undefined, 'up_tile.glb', [cx, F + 0.01, cz], [0, 45, 0])
+  floorArrows.push(model(undefined, 'up_tile.glb', [cx, F + 0.01, cz], [0, 45, 0]))
 }
+
+/** Every floor arrow, so they can breathe gently and catch the eye. */
+const floorArrows: Entity[] = []
+let arrowClock = 0
 
 /** Fairy lights strung along the top of both walls. */
 function buildFairyLights(room: Room, S: number) {
@@ -307,6 +313,9 @@ function buildFairyLights(room: Room, S: number) {
 }
 
 function wallSystem(dt: number) {
+  arrowClock += dt
+  const k0 = 1 + 0.045 * Math.sin(arrowClock * 3.2)
+  for (const e of floorArrows) setScale(e, k0, 1, k0)
   const a = (getCameraYawDeg() * Math.PI) / 180
   const k = Math.min(1, dt * 8)
   const targetZ = Math.sin(a) > 0.2 ? 0.12 : 1

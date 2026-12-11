@@ -98,8 +98,8 @@ const STAIR_END = STAIR_C + GAP_HALF
 
 /** The middles of the two dog beds on the platform (purple, then mint), as modelled in nap_area.glb. */
 export const NAP_BEDS: P[] = [
-  { x: 9.25 + SHIFT, z: 8.9 + SHIFT },
-  { x: 8.9 + SHIFT, z: 9.25 + SHIFT }
+  { x: 9.33 + SHIFT, z: 8.95 + SHIFT },
+  { x: 8.95 + SHIFT, z: 9.33 + SHIFT }
 ]
 
 /** The two staircases: one on the left (x0) side and one on the right (z0) side. */
@@ -202,43 +202,35 @@ function railRun(alongZ: boolean, a0: number, a1: number) {
 }
 
 // ---------------------------------------------------------------- extra pup places
-// Beyond the two beds on the platform, each pup place you buy brings a round bed with its own food
-// and water bowls into the Main Room (assets/props/place_*.glb, bowls to the bed's +X side).
+// Beyond the two beds on the platform, each pup place you buy (a bed and bowls in the shop) brings
+// another bed up onto the nap platform (assets/props/place_*.glb): first the back corner, then the
+// front ends of the two back walls. The bowls aren't shown: spare ones appear by the kitchen
+// whenever two pups eat or drink at once (see game.ts).
 
 export const EXTRA_PLACES: { bed: P; glb: string }[] = [
-  { bed: { x: 9.75, z: 6.95 }, glb: 'place_mint.glb' },
-  { bed: { x: 6.95, z: 9.4 }, glb: 'place_peach.glb' },
-  { bed: { x: 8.85, z: 6.9 }, glb: 'place_lilac.glb' }
+  { bed: { x: 9.37 + SHIFT, z: 9.37 + SHIFT }, glb: 'place_mint.glb' },
+  { bed: { x: 9.35 + SHIFT, z: 8.5 + SHIFT }, glb: 'place_peach.glb' },
+  { bed: { x: 8.5 + SHIFT, z: 9.35 + SHIFT }, glb: 'place_lilac.glb' }
 ]
 const placeModels: Entity[] = []
 let placesShown = 0
 
-/** Builds the extra places (hidden until bought). Call while the Main Room is being built. */
+/** Builds the extra beds on the platform (hidden until bought). Call while the Main Room is being built. */
 export function buildPlaces() {
   for (const p of EXTRA_PLACES) {
-    const e = model(undefined, p.glb, [p.bed.x, F, p.bed.z])
+    const e = model(undefined, p.glb, [p.bed.x, NAP.top, p.bed.z])
     setScale(e, 0, 0, 0)
     placeModels.push(e)
   }
 }
 
-/** The footprint of place i (bed and bowls): pups may stand on it, the carer walks round. */
-function placeRect(i: number): Rect {
-  const b = EXTRA_PLACES[i].bed
-  return { x0: b.x - 0.16, x1: b.x + 0.4, z0: b.z - 0.16, z1: b.z + 0.16, dogOk: true }
-}
-
-/** Shows the first n extra places (they only ever get added), with their footprints and shadows. */
-export function showPlaces(n: number, obstacles: Rect[], addShadows: (rects: Rect[]) => void) {
+/**
+ * Shows the first n extra beds (they only ever get added). They stand on the platform like the
+ * first two beds, so they add no obstacles or floor shadows (the arguments are kept for callers).
+ */
+export function showPlaces(n: number, _obstacles: Rect[], _addShadows: (rects: Rect[]) => void) {
   const want = Math.max(0, Math.min(EXTRA_PLACES.length, n))
-  const added: Rect[] = []
-  for (let i = placesShown; i < want; i++) {
-    setScale(placeModels[i], 1, 1, 1)
-    const r = placeRect(i)
-    obstacles.push(r)
-    added.push(r)
-  }
-  if (added.length) addShadows(added)
+  for (let i = placesShown; i < want; i++) setScale(placeModels[i], 1, 1, 1)
   placesShown = Math.max(placesShown, want)
 }
 

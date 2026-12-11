@@ -396,7 +396,7 @@ export function dressOwner(e: Entity, o: Owner) {
   const l = LOOKS[o.look]
   AvatarShape.createOrReplace(e, {
     id: o.id,
-    name: o.name,
+    name: '', // no name tag over their head (their name is on their card)
     bodyShape: W(l.body === 'F' ? 'BaseFemale' : 'BaseMale'),
     skinColor: Color3.fromHexString(l.skin),
     hairColor: Color3.fromHexString(l.hair),

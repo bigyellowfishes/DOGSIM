@@ -149,6 +149,16 @@ export const TEXTURE_METRES = 3.2
  * texture repeats (so 0..1.25 shows one and a quarter of the pattern); flipU mirrors it for faces
  * turned a quarter turn.
  */
+/**
+ * A plane's 16 UV numbers (4 corners on each of its 2 faces). The explorer takes each face's corners
+ * in the order bottom-left, top-left, top-right, bottom-right: listed the other way round, the
+ * picture comes out turned on its side and stretched.
+ */
+export function planeUvs(u0: number, u1: number, v0: number, v1: number): number[] {
+  const face = [u0, v0, u0, v1, u1, v1, u1, v0]
+  return [...face, ...face]
+}
+
 export function texturedFace(
   parent: Entity | undefined,
   pos: V3,
@@ -162,14 +172,14 @@ export function texturedFace(
   v1 = 1
 ): Entity {
   const face = part(parent, 'none', pos, scale, undefined, rot)
-  MeshRenderer.setPlane(face, [u0, v0, u1, v0, u1, v1, u0, v1, u0, v0, u1, v0, u1, v1, u0, v1])
+  MeshRenderer.setPlane(face, planeUvs(u0, u1, v0, v1))
   paintTexture(face, src, glow, true)
   return face
 }
 
 /** The size one copy of a wall texture covers on the wall (metres): its full height, and as wide as its pixels say. */
 export function wallTile(src: string, wallHeight: number) {
-  // wall.png is 1024x512 (2:1), tiles.png 630x252 (2.5:1)
+  // wall.png and bath_wall.png are 1024x512 (2:1), the old tiles.png 630x252 (2.5:1)
   const aspect = src.includes('tiles') ? 2.5 : 2
   return { w: wallHeight * aspect, h: wallHeight }
 }
@@ -222,7 +232,7 @@ export function paperWall(
       const y = floorY + (q0 + q1) / 2
       const pos: V3 = along === 'x' ? [corner + mid, y, at] : [at, y, corner - mid]
       const face = part(parent, 'none', pos, [p1 - p0, q1 - q0, 1], undefined, along === 'x' ? [0, 0, 0] : [0, 90, 0])
-      MeshRenderer.setPlane(face, [u0, v0, u1, v0, u1, v1, u0, v1, u0, v0, u1, v0, u1, v1, u0, v1])
+      MeshRenderer.setPlane(face, planeUvs(u0, u1, v0, v1))
       paintTexture(face, src, glow)
     }
   }

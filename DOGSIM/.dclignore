@@ -31,3 +31,6 @@ dclcontext
 # textures no longer used by the scene (kept in the folder, left out of the upload)
 assets/textures/poster.png
 assets/textures/window.png
+# Editor and agent files, never part of the deployed scene
+cursor.config
+cursorignore

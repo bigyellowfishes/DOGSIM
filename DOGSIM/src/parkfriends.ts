@@ -168,7 +168,7 @@ function dressPeer(e: Entity, address: string, name: string): boolean {
   if (p?.avatar) {
     AvatarShape.createOrReplace(e, {
       id: address,
-      name,
+      name: '', // no name tags
       bodyShape: p.avatar.bodyShapeUrn,
       skinColor: p.avatar.skinColor,
       hairColor: p.avatar.hairColor,
@@ -183,7 +183,7 @@ function dressPeer(e: Entity, address: string, name: string): boolean {
   const W = (id: string) => `urn:decentraland:off-chain:base-avatars:${id}`
   AvatarShape.createOrReplace(e, {
     id: address,
-    name,
+    name: '', // no name tags
     bodyShape: W(l.body === 'F' ? 'BaseFemale' : 'BaseMale'),
     skinColor: Color3.fromHexString(l.skin),
     hairColor: Color3.fromHexString(l.hair),
