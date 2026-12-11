@@ -157,6 +157,8 @@ let vetYaw = 45
 let vetTarget: P | null = null
 let vetMoving = false
 let wantsToPet = false
+/** The pup you're walking over to pet, or petting (not necessarily the one you're looking at now). */
+let petSlot: Slot | null = null
 let petTimer = -1
 let heartTimer = 0
 let handReach = 0 // 0 = hand at side, 1 = hand on the pup's head
@@ -1772,6 +1774,11 @@ const ESCORT_FAR = 1.05
 /** Your walking pace while going along with a pup (1 = your usual speed). */
 let vetPace = 1
 
+/** Left in a room you've gone from, and not one to follow you there: it should head home. */
+function strandedPup() {
+  return !cur.pet && !trained() && dogRoom !== ROOM_MAIN && dogRoom !== PARK_SPACE && dogRoom !== vetSpace()
+}
+
 /** Walk over to the pup and give it pets. */
 function goPet() {
   if (!dogInRoom()) {
@@ -1784,7 +1791,10 @@ function goPet() {
     const a = base + (off * Math.PI) / 180
     const spot = { x: dogPos.x + Math.cos(a) * PET_DISTANCE, z: dogPos.z + Math.sin(a) * PET_DISTANCE }
     if (isFree(spot.x, spot.z, VET_R)) {
+      // (a pup you were on your way to before stops waiting for you)
+      if (petSlot && petSlot !== cur && slots.includes(petSlot)) withPup(petSlot, settleAfterPetting)
       wantsToPet = true
+      petSlot = cur
       vetTarget = spot
       if (dogState !== 'petted') {
         dogState = 'wait'
@@ -1800,6 +1810,15 @@ function goPet() {
 
 function stopPetting() {
   wantsToPet = false
+  // the pup being petted (or waiting for you), whichever pup you're looking at now
+  const sl = petSlot && slots.includes(petSlot) ? petSlot : cur
+  petSlot = null
+  withPup(sl, settleAfterPetting)
+  petTimer = -1
+}
+
+/** A pup that was waiting for a fuss, or having one, gets up and carries on. */
+function settleAfterPetting() {
   if (dogState === 'petted') {
     dogState = 'happy'
     dogTimer = 0.9
@@ -1807,7 +1826,6 @@ function stopPetting() {
     dogState = 'idle'
     dogTimer = 1
   }
-  petTimer = -1
 }
 
 // ---------------------------------------------------------------- action menu
@@ -2733,7 +2751,7 @@ function vetSystem(dt: number) {
     }
     if (dx * dx + dz * dz < 0.0004 || moved === 0) {
       vetTarget = null
-      if (wantsToPet) arrivedAtDog()
+      if (wantsToPet) withPup(petSlot && slots.includes(petSlot) ? petSlot : cur, arrivedAtDog)
       if (vetExitDir !== 0) crossToNeighbour(vetExitDir)
     }
   }
@@ -2745,18 +2763,22 @@ function vetSystem(dt: number) {
 
   if (petTimer >= 0) {
     petTimer -= dt
-    vetYaw = turnTowards(vetYaw, yawTo(dogPos.x - vetPos.x, dogPos.z - vetPos.z), dt * 10)
-    heartTimer -= dt
-    if (heartTimer <= 0) {
-      heartTimer = 0.26
-      spawnHeart(dogPos.x, dogY + dogTop() + 0.12, dogPos.z)
-    }
-    if (petTimer < 0) {
-      wantsToPet = false
-      dogState = 'happy'
-      dogTimer = 0.9
-      say(tl('Arf! <3', 'Au! <3'), 1.1)
-    }
+    // (the pup being petted, even if you've tapped another one meanwhile)
+    withPup(petSlot && slots.includes(petSlot) ? petSlot : cur, () => {
+      vetYaw = turnTowards(vetYaw, yawTo(dogPos.x - vetPos.x, dogPos.z - vetPos.z), dt * 10)
+      heartTimer -= dt
+      if (heartTimer <= 0) {
+        heartTimer = 0.26
+        spawnHeart(dogPos.x, dogY + dogTop() + 0.12, dogPos.z)
+      }
+      if (petTimer < 0) {
+        wantsToPet = false
+        dogState = 'happy'
+        dogTimer = 0.9
+        say(tl('Arf! <3', 'Au! <3'), 1.1)
+      }
+    })
+    if (petTimer < 0) petSlot = null
   }
 
   // Pose: bouncy walk, gentle breathing when still, lean in to pet.
@@ -3273,8 +3295,8 @@ function cookButton(label: string) {
 
 function carryHint() {
   return isMobile()
-    ? tl(`Tap the ${foodName(cookItem).toLowerCase()}, then tap the pot`, `Toque em ${foodName(cookItem).toLowerCase()} e depois na panela`)
-    : tl(`Drag the ${foodName(cookItem).toLowerCase()} into the pot`, `Arraste ${foodName(cookItem).toLowerCase()} para a panela`)
+    ? tl(`Tap the ${foodName(cookItem).toLowerCase()} to tip it into the pot`, `Toque em ${foodName(cookItem).toLowerCase()} para jogar na panela`)
+    : tl(`Drag the ${foodName(cookItem).toLowerCase()} into the pot (or just click it)`, `Arraste ${foodName(cookItem).toLowerCase()} para a panela (ou só clique)`)
 }
 
 /** A chop of the knife on the board. */
@@ -3330,6 +3352,9 @@ function cookStirTurn() {
 
 let kitHeld = false
 let carrying = false
+/** When and where you picked the food up (a quick tap tips it straight into the pot). */
+let carryAt = 0
+let carryFrom = { x: 0, z: 0 }
 let lastStirA: number | null = null
 
 /**
@@ -3364,19 +3389,19 @@ function kitchenHands(dt: number) {
     return
   }
   if (cookPhase === 'carry') {
-    // drag it into the pot, or (easier on a phone) tap the food and then tap the pot
-    if (press && carrying && overPot(p)) {
-      carrying = false
-      cookIntoPot({ x: p.x, y: WORKTOP_Y + 0.07, z: p.z })
-      return
+    // drag it into the pot, or just tap it and in it goes
+    if (press && overBoard(p)) {
+      carrying = true
+      carryAt = time
+      carryFrom = { x: p.x, z: p.z }
     }
-    if (press && overBoard(p)) carrying = true
     if (carrying && held) carryItem({ x: p.x, y: WORKTOP_Y + 0.07, z: p.z })
-    if (carrying && release && overPot(p)) {
+    if (carrying && release) {
       carrying = false
-      cookIntoPot({ x: p.x, y: WORKTOP_Y + 0.07, z: p.z })
+      const tapped = time - carryAt < 0.45 && Math.hypot(p.x - carryFrom.x, p.z - carryFrom.z) < 0.08
+      if (overPot(p) || tapped) cookIntoPot({ x: p.x, y: WORKTOP_Y + 0.07, z: p.z })
+      else carryItem(null) // dragged off somewhere else: back on the board
     }
-    // (let go anywhere else and it stays in your hand, ready to tap the pot)
     return
   }
 }
@@ -4289,11 +4314,20 @@ function stepPup(dt: number) {
     dogTarget = null
   }
   const pawFrom = { x: dogPos.x, z: dogPos.z }
+  // Waiting for a fuss, or having one, that isn't happening (you went to another pup, or off
+  // somewhere): get up and carry on, rather than sitting there for good.
+  if ((dogState === 'petted' || dogState === 'wait') && (cur !== petSlot || (!wantsToPet && petTimer < 0))) settleAfterPetting()
   const steppedAside = stepAside(dt, vetDist)
 
   switch (dogState) {
     case 'idle':
       if (steppedAside) break
+      // a pup that doesn't follow you yet (untrained), left behind in another room after a job:
+      // it trots back to the Main Room by itself
+      if (strandedPup()) {
+        dogGoThroughDoor(ROOM_MAIN, dt)
+        break
+      }
       dogTimer -= dt
       if (vetDist < 0.8) dogYaw = turnTowards(dogYaw, yawTo(toVetX, toVetZ), dt * 5)
       if (dogTimer <= 0) {
@@ -5110,4 +5144,30 @@ export function adminCoins(n: number) {
 /** Admin: a star more (or less) for testing what the stars unlock. */
 export function adminStar(d: number) {
   changeRating(d)
+}
+
+/** A pup's profile (tap its picture): who it is, its hearts, what it needs now. Null if it isn't here. */
+export function pupProfile(i: number) {
+  const sl = slots[i]
+  if (!sl) return null
+  return withPup(sl, () => {
+    if (!dog.pup || dogState === 'away') return null
+    return {
+      i,
+      id: dog.pup.id,
+      breed: hud.breed,
+      name: hud.name,
+      pet: sl.pet,
+      traitIds: traits.map((t) => t.id),
+      traitLabels: traits.map((t) => t.label),
+      happy: hud.happy,
+      needs: needsToShow().map((t) => t.need),
+      ready: dogState === 'ready'
+    }
+  })
+}
+
+/** Which pup you're looking at (its index, for its profile). */
+export function focusedPupIndex() {
+  return slots.indexOf(cur)
 }

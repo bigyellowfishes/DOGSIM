@@ -1,6 +1,7 @@
 import { askBoard, board, boardDay, BoardRow, isMe, myHomesToday } from './leaderboard'
 import { adminNote, amIAdmin, sendClearBoard, sendServerReset } from './admin'
-import { adminCoins, adminStar, restartCentre } from './game'
+import { adminCoins, adminStar, focusedPupIndex, pupProfile, restartCentre } from './game'
+import { pupStory } from './stories'
 import { getLang, setLang, t } from './lang'
 import { answerPlaydate, parkHud } from './parkfriends'
 import { book, coins, profile, stampedCount } from './save'
@@ -124,20 +125,22 @@ export function setupUi() {
 }
 
 /** One heart in the happiness meter: two round lobes over a turned square. */
-const Heart = (props: { full: boolean; key: string }) => {
-  const c = props.full ? PINK : Color4.fromHexString('#FFFFFFAA')
+const Heart = (props: { full: boolean; key: string; k?: number }) => {
+  // (k: smaller hearts, e.g. on a pup's profile)
+  const hf = (n: number) => Math.round(f(n) * (props.k ?? 1))
+  const c = props.full ? PINK : Color4.fromHexString(props.k ? '#F6D5E0' : '#FFFFFFAA')
   return (
-    <UiEntity key={props.key} uiTransform={{ width: f(40), height: f(40), margin: { left: f(4), right: f(4) } }}>
+    <UiEntity key={props.key} uiTransform={{ width: hf(40), height: hf(40), margin: { left: hf(4), right: hf(4) } }}>
       <UiEntity
-        uiTransform={{ positionType: 'absolute', position: { left: f(2), top: f(4) }, width: f(20), height: f(20), borderRadius: f(10) }}
+        uiTransform={{ positionType: 'absolute', position: { left: hf(2), top: hf(4) }, width: hf(20), height: hf(20), borderRadius: hf(10) }}
         uiBackground={{ color: c }}
       />
       <UiEntity
-        uiTransform={{ positionType: 'absolute', position: { left: f(18), top: f(4) }, width: f(20), height: f(20), borderRadius: f(10) }}
+        uiTransform={{ positionType: 'absolute', position: { left: hf(18), top: hf(4) }, width: hf(20), height: hf(20), borderRadius: hf(10) }}
         uiBackground={{ color: c }}
       />
       <UiEntity
-        uiTransform={{ positionType: 'absolute', position: { left: f(10), top: f(14) }, width: f(20), height: f(20), borderRadius: { bottomRight: f(6) } }}
+        uiTransform={{ positionType: 'absolute', position: { left: hf(10), top: hf(14) }, width: hf(20), height: hf(20), borderRadius: { bottomRight: hf(6) } }}
         uiBackground={{ color: c }}
       />
     </UiEntity>
@@ -489,6 +492,114 @@ const PupsControl = (props: { b: (n: number) => number }) => {
   )
 }
 
+// ---------------------------------------------------------------- a pup's profile
+
+/** Whose profile is open (a pup's slot), or -1. */
+let profileOf = -1
+
+/** Dev/previews: opens a pup's profile (-1 closes it). */
+export function devOpenProfile(i: number) {
+  profileOf = i
+}
+
+function openProfile(i: number) {
+  profileOf = i
+  hud.menu = false
+}
+
+/**
+ * A pup's profile: tap its picture (on its card, or its name tag) to read about its life: how old
+ * it is, where it came from, a little quirk, what it loves and could do without, and a fact about
+ * its breed. Its needs are there too, to start one from here.
+ */
+const ProfilePanel = () => {
+  if (profileOf < 0) return null
+  const p = pupProfile(profileOf)
+  if (!p) {
+    profileOf = -1
+    return null
+  }
+  const s = pupStory(p.id, p.name, p.traitIds)
+  const W = Math.min(L.aw - 24, f(L.m ? 900 : 760))
+  const pic = f(L.m ? 150 : 170)
+  const textW = W - pic - f(80)
+  const fs = f(L.m ? 15 : 16)
+  const heading = (txt: string) => <Label textWrap="nowrap" value={txt} fontSize={f(15)} color={PINK} textAlign="middle-left" uiTransform={{ width: textW, height: f(22), margin: { top: f(8) } }} />
+  const para = (txt: string, h: number) => <Label value={txt} fontSize={fs} color={INK} textWrap="wrap" textAlign="top-left" uiTransform={{ width: textW, height: h }} />
+  const list = (items: string[]) => para(items.length ? items.join(t(' · ', ' · ')) : t('Nothing yet!', 'Nada ainda!'), f(L.m ? 40 : 44))
+  return (
+    <UiEntity uiTransform={{ positionType: 'absolute', position: { left: 0, top: 0 }, width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' }}>
+      <UiEntity
+        uiTransform={{ width: W, flexDirection: 'row', padding: f(20), borderRadius: f(30), borderWidth: 4, borderColor: Color4.fromHexString('#FFB3C6') }}
+        uiBackground={{ color: Color4.fromHexString('#FFF8FAF7') }}
+        onMouseDown={() => markUiPress()}
+      >
+        {/* the picture, hearts and what they need now */}
+        <UiEntity uiTransform={{ width: pic + f(20), flexDirection: 'column', alignItems: 'center' }}>
+          <UiEntity uiTransform={{ width: pic, height: pic }} uiBackground={{ textureMode: 'stretch', texture: { src: `assets/faces/${p.id}.png` } }} />
+          <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: f(8) } }}>
+            {Array.from({ length: MAX_HAPPY }, (_, k) => (
+              <Heart key={'h' + k} full={k < p.happy} k={0.62} />
+            ))}
+          </UiEntity>
+          {p.needs.length ? <Label textWrap="nowrap" value={t('Needs now', 'Precisa agora')} fontSize={f(14)} color={PINK} uiTransform={{ height: f(20), margin: { top: f(10) } }} /> : null}
+          <UiEntity uiTransform={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', width: pic + f(20) }}>
+            {p.needs.map((n, k) => (
+              <UiEntity
+                key={'n' + k}
+                uiTransform={{ width: f(42), height: f(42), margin: f(3) }}
+                uiBackground={{ textureMode: 'stretch', texture: { src: `assets/ui/needs/${n}.png` } }}
+                onMouseDown={() => {
+                  markUiPress()
+                  profileOf = -1
+                  startNeed(p.i, n)
+                }}
+              />
+            ))}
+          </UiEntity>
+          {p.ready ? <Label textWrap="nowrap" value={t('Ready for a home!', 'Pronto para um lar!')} fontSize={f(15)} color={PINK} uiTransform={{ height: f(22), margin: { top: f(10) } }} /> : null}
+        </UiEntity>
+        {/* who they are */}
+        <UiEntity uiTransform={{ width: textW, flexDirection: 'column', margin: { left: f(20) } }}>
+          <UiEntity uiTransform={{ width: textW, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <UiEntity uiTransform={{ flexDirection: 'column' }}>
+              <Label textWrap="nowrap" value={p.name} fontSize={f(30)} color={INK} textAlign="middle-left" uiTransform={{ height: f(36) }} />
+              <Label textWrap="nowrap" value={`${p.breed} · ${s.age}${p.pet ? t(' · your pup', ' · seu filhote') : ''}`} fontSize={f(16)} color={PINK} textAlign="middle-left" uiTransform={{ height: f(22) }} />
+            </UiEntity>
+            <UiEntity
+              uiTransform={{ height: f(40), padding: { left: f(16), right: f(16) }, borderRadius: f(20), justifyContent: 'center', alignItems: 'center' }}
+              uiBackground={{ color: Color4.fromHexString('#FFB3C6') }}
+              onMouseDown={() => {
+                markUiPress()
+                profileOf = -1
+              }}
+            >
+              <Label textWrap="nowrap" value={t('Close', 'Fechar')} fontSize={f(17)} color={INK} />
+            </UiEntity>
+          </UiEntity>
+          <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: f(6) } }}>
+            {p.traitLabels.map((x, k) => (
+              <UiEntity key={'t' + k} uiTransform={{ height: f(28), padding: { left: f(12), right: f(12) }, margin: { right: f(6) }, borderRadius: f(14), justifyContent: 'center' }} uiBackground={{ color: Color4.fromHexString('#FFE3EC') }}>
+                <Label textWrap="nowrap" value={x} fontSize={f(15)} color={INK} />
+              </UiEntity>
+            ))}
+          </UiEntity>
+          {heading(t('Their story', 'A história'))}
+          {para(s.origin, f(L.m ? 62 : 66))}
+          {heading(t('Quirk', 'Mania'))}
+          {para(s.quirk, f(L.m ? 40 : 44))}
+          {heading(t('Loves', 'Adora'))}
+          {list(s.loves)}
+          {heading(t('Not so keen on', 'Não curte muito'))}
+          {list(s.notKeen)}
+          {s.fact ? heading(t('Did you know?', 'Você sabia?')) : null}
+          {s.fact ? para(s.fact, f(L.m ? 40 : 44)) : null}
+        </UiEntity>
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 /**
  * A card per pup that needs something, down the left of the screen: its face and an icon for each
  * need. Tap an icon to start that job (you go along to the pup first if it's elsewhere).
@@ -512,7 +623,7 @@ const NeedCards = () => {
               uiBackground={{ textureMode: 'stretch', texture: { src: `assets/faces/${c.id}.png` } }}
               onMouseDown={() => {
                 markUiPress()
-                startNeed(c.i, c.needs[0])
+                openProfile(c.i)
               }}
             />
             <Label textWrap="nowrap" value={c.name} fontSize={f(13)} color={INK} uiTransform={{ width: face + f(16), height: f(16) }} />
@@ -1223,7 +1334,7 @@ const PlayAsk = () => {
 const Happiness = () => (
   <UiEntity
     uiTransform={{
-      // along the bottom (phones too, where it's easy to read at a glance)
+      // along the bottom (phones too, where it's easy to read at a glance); tap it for the pup's profile
       flexDirection: 'row',
       alignItems: 'center',
       padding: { top: 8, bottom: 8, left: f(28), right: f(28) },
@@ -1232,6 +1343,10 @@ const Happiness = () => (
       borderColor: Color4.fromHexString('#FFB3C6')
     }}
     uiBackground={{ color: SOFT }}
+    onMouseDown={() => {
+      markUiPress()
+      openProfile(focusedPupIndex())
+    }}
   >
     <UiEntity uiTransform={{ flexDirection: 'column', margin: { right: 14 } }}>
       <Label
@@ -1608,9 +1723,9 @@ export const uiMenu = () => {
       }}
     >
       {mini ? null : <Counters />}
-      {mini || hud.dex || hud.board || hud.match || (L.m && panelOpen) ? null : <NeedCards />}
+      {mini || hud.dex || hud.board || hud.match || profileOf >= 0 || (L.m && panelOpen) ? null : <NeedCards />}
       {mini || hud.dex || hud.board || (L.m && panelOpen) ? null : <TipBanner />}
-      {hud.selected && !hud.match && !hud.dex && !hud.board && !mini ? <Happiness /> : null}
+      {hud.selected && !hud.match && !hud.dex && !hud.board && profileOf < 0 && !mini ? <Happiness /> : null}
       {hud.match ? <MatchPanel /> : null}
       <MiniPanel />
       {mini ? null : <ZoomWheel />}
@@ -1618,6 +1733,7 @@ export const uiMenu = () => {
       {mini ? null : <PlayAsk />}
       {hud.dex ? <DexBook /> : null}
       {hud.board && !hud.dex ? <BoardPanel /> : null}
+      {!mini && !hud.match && !hud.dex && !hud.board ? <ProfilePanel /> : null}
       {mini || hud.match ? null : <AdminButton />}
       <AdminPanel />
       {/* the DEV box (Spawn dog, Despawn dog, Adopt now) is for testing only: not shown to players */}
@@ -1631,7 +1747,7 @@ export const uiOverlay = () => {
   measure()
   return (
     <UiEntity uiTransform={{ width: '100%', height: '100%' }}>
-      {hud.menu && isDogShown() && !hud.dex && !hud.board && !hud.match && !inMiniGame() ? <ActionMenu /> : null}
+      {hud.menu && isDogShown() && !hud.dex && !hud.board && profileOf < 0 && !hud.match && !inMiniGame() ? <ActionMenu /> : null}
     </UiEntity>
   )
 }

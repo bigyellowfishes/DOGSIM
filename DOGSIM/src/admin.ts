@@ -22,7 +22,7 @@ import { bumpEpoch, currentEpoch } from './epoch'
  * unclaimed name is ignored. The same list as Pixel Golf's.
  */
 export const ADMIN = {
-  wallets: ['0xbe21e2cbac649134e1b113e613f0dad15c91a9e2', '0x87b1a311980ed517a26b3cb2111dcaebdf584662'] as string[],
+  wallets: ['0xbe21e2cbac649134e1b113e613f0dad15c91a9e2', '0x87b1a311980ed517a26b3cb2111dcaebdf584662', '0x191aaa857c8ce4c76f582336101ae2dc55e4a2fa'] as string[],
   names: ['thepixelarcade', 'JoelC'] as string[]
 }
 
